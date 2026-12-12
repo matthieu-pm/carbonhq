@@ -112,7 +112,7 @@ try:
     assert spawn[spawn.index('--model') + 1] == 'sonnet' and spawn[spawn.index('--permission-mode') + 1] == 'plan' and (spawn[spawn.index('--effort') + 1] == 'high'), spawn
     print('PASS accepted-before-dispatch crash, FIFO, dedupe, attribution, recorded settings', flush=True)
     assert send('recipient', 'HOLD', None, False)['status'] == 'sent'
-    composer = ws('send_msg', dict(sessionId=ids['recipient'], prompt='composer only', attachmentPaths=[], harness='claude_code', model='sonnet', effort='high', permissionMode='plan', fast=False, cwd=str(home / 'repo'), useWorktree=False, isNewSession=False))
+    composer = ws('send_msg', dict(sessionId=ids['recipient'], prompt='composer only', attachmentPaths=[], harness='claude_code', model='sonnet', effort='high', permissionMode='plan', fast=False, cwd=str(home / 'repo'), useWorktree=False, isNewSession=False, delivery='queue'))
     assert composer['queued']['text'] == 'composer only'
     assert ws('cancel_queued', dict(sessionId=ids['recipient']))['text'] == 'composer only'
     cancel = send('recipient', 'cancel me', 'cancel')['delivery']

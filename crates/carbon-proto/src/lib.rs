@@ -79,7 +79,8 @@ use std::path::PathBuf;
 /// A v36 app would save the machine without it and answer success, so only an
 /// add carrying one requires v37.
 /// v38 adds `carbon task adopt`, which an older app cannot parse.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// v39 adds `carbon session questions` and `carbon session answer`, which an older app cannot parse.
+pub const PROTOCOL_VERSION: u32 = 39;
 
 pub mod canvas;
 
@@ -139,6 +140,7 @@ impl Request {
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
             Request::Recovery(_) => 21,
+            Request::Question(_) => 39,
             Request::Task(TaskRequest::Adopt { .. }) => 38,
             Request::Task(_) => 19,
             Request::CreateSession(create) if create.task.is_some() => 19,
@@ -205,6 +207,7 @@ pub enum Request {
     Discover(DiscoveryRequest),
     Recovery(RecoveryRequest),
     Task(TaskRequest),
+    Question(QuestionRequest),
     DeliveryStatus(DeliveryRef),
     CancelDelivery(DeliveryRef),
     LookupReceipt(ReceiptLookup),
@@ -412,6 +415,37 @@ pub enum RecoveryRequest {
     List { session_id: Option<String> },
     Resume { session_id: String, id: String },
     Retry { session_id: String, id: String },
+}
+
+/// A session's open `AskUserQuestion` cards, read and answered from the CLI.
+/// Permission prompts never cross here: those stay with the user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum QuestionRequest {
+    List {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_session_id: Option<String>,
+    },
+    /// A question left out of `answers` is skipped; none at all skips the card.
+    Answer {
+        session_id: String,
+        request_id: String,
+        answers: Vec<QuestionAnswer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from_session_id: Option<String>,
+    },
+}
+
+/// A list rather than a map keyed by position: the envelope is flattened, and
+/// serde reads a flattened map's keys as strings, never as numbers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    /// The question's 1-based position on its card.
+    pub question: u32,
+    /// An option's label, several labels joined by commas, or free text.
+    pub answer: String,
 }
 
 /// Only names and destinations cross the agent wire; values arrive from the user's card.
@@ -1244,6 +1278,8 @@ pub struct TaskSummary {
 pub enum Response {
     Discovery { data: DiscoveryData },
     Recovery { value: serde_json::Value },
+    /// `{ "questions": [...] }` for `list`; the card answered for `answer`.
+    Questions { data: serde_json::Value },
     /// One automation for a verb that names one, `{ "automations": [...] }` for `list`.
     Automation { data: serde_json::Value },
     Task { task: TaskSummary },
@@ -1952,10 +1988,29 @@ mod tests {
                 session_id: "parent".into(),
                 request_id: None,
             })])
+            .chain([&Request::Question(QuestionRequest::List { session_id: "child".into(), from_session_id: None })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
         assert!(OLDEST_SPOKEN <= PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn an_answer_goes_out_as_v39_keyed_by_position() {
+        let answer = Request::Question(QuestionRequest::Answer {
+            session_id: "child".into(),
+            request_id: "ask".into(),
+            answers: vec![QuestionAnswer { question: 1, answer: "Tabs".into() }],
+            from_session_id: Some("parent".into()),
+        });
+        let line: serde_json::Value = serde_json::from_str(&encode_line(&Envelope::new(answer)).unwrap()).unwrap();
+        assert_eq!(line["v"], 39);
+        assert_eq!(line["cmd"], "question");
+        assert_eq!(line["action"], "answer");
+        assert_eq!(line["answers"][0], serde_json::json!({"question": 1, "answer": "Tabs"}));
+        assert_eq!(line["fromSessionId"], "parent");
+        let back: Envelope = serde_json::from_value(line).unwrap();
+        assert!(matches!(back.request, Request::Question(QuestionRequest::Answer { answers, .. }) if answers[0].answer == "Tabs"));
     }
 
     #[test]

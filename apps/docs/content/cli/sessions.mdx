@@ -103,6 +103,15 @@ These receipts require the [current CLI and server](/cli#commands). Older builds
 
 Sent from inside a session, the receiving agent is told which session sent it, with its id, so it can reply with `carbon session send`. A message never changes the receiving session's model, effort or permission mode.
 
+## Answer a session's questions
+
+```bash
+carbon session questions <session-id>
+carbon session answer <session-id> <request-id> --answer 1="Tabs" --answer 2="lint, test"
+```
+
+`questions` prints a session's open question cards as JSON. Permission cards are not listed. `answer` takes `N=VALUE` once per question, counting from 1; a question left out is skipped, and `--skip` skips the card. From inside a session, only the session that started the asking one may answer. See [Questions from a child](/cli/orchestration#questions-from-a-child).
+
 ## Rename, stop, settle
 
 ```bash

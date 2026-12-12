@@ -530,7 +530,8 @@ from submission and is not currently mirrored back to the task owner.
 `wait` returns at a result, a blocking question or its timeout (0–120 seconds).
 A timeout never cancels work. Questions and permissions stay in the existing
 child-session cards, with their descriptive snapshot in task status. Task wait
-cannot answer those cards. A restart clears dead questions. A completed boundary
+cannot answer those cards; `carbon session answer` answers a question (see
+below). A restart clears dead questions. A completed boundary
 is recovered from the normalized log; unfinished active work becomes
 `interrupted`, and pending accepted work remains queued for delivery. Inspect
 interrupted work before starting another task; it is never blindly resubmitted.
@@ -582,6 +583,26 @@ it a whole turn, so "done" on its own is rarely worth one.
 A prompt can name a session as `&Title (id)`, picked from the composer's `&`
 menu. The id in the parentheses is the address — use it as written rather than
 looking the session up again.
+
+## Answering a child's question
+
+When a session you started (or delegated a task to) opens a question card, you
+get a message naming it, showing the questions and their options:
+
+```bash
+carbon session questions <child-session-id>    # open questions as JSON, with each requestId
+carbon session answer <child-session-id> <request-id> --answer 1="Local" --answer 2="lint, test"
+carbon session answer <child-session-id> <request-id> --skip
+```
+
+Answer when the answer follows from the task or the user's instructions.
+Otherwise ask the user first, then answer. `--answer N=VALUE` names question N,
+counting from 1; VALUE is an option's label, labels joined by commas where the
+question allows several, or your own words. A question left out is skipped.
+If the question is no longer listed, it was answered or withdrawn: do nothing.
+Only questions reach you. Permission cards stay with the user, and the CLI
+refuses to answer them. Only the session that started the child may answer
+from inside a session.
 
 ## Recovering interrupted work
 

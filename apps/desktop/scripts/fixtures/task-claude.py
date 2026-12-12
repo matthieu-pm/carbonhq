@@ -69,6 +69,8 @@ for line in sys.stdin:
         result()
     elif 'TASK_HOLD' in text and 'Delegated task ' not in text:
         threading.Thread(target=release, daemon=True).start()
+    elif 'TASK_PERMISSION' in text:
+        emit(dict(type='control_request', request_id='permission-' + id, request=dict(subtype='can_use_tool', tool_name='Bash', input=dict(command='touch x'), tool_use_id='bash-' + id)))
     elif 'TASK_QUESTION' in text:
         emit(dict(type='control_request', request_id='question-' + id, request=dict(subtype='can_use_tool', tool_name='AskUserQuestion', input=dict(questions=[dict(question='Which target?', header='Target', options=[dict(label='Local', description='Use local data'), dict(label='Preview', description='Use preview data')], multiSelect=False)]), requires_user_interaction=True, tool_use_id='ask-' + id)))
     else:
