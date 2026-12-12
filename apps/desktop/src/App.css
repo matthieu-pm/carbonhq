@@ -120,11 +120,6 @@
      separately could not reach `--composer`, which has to stay an opaque fill. */
   --backdrop-top: var(--background);
   --backdrop-bottom: var(--background);
-  /* A picture behind the content column alone: the conversation or the home,
-     never the sidebar strip, the rail or the frame, which keep the backdrop. */
-  --content-image: none;
-  /* Keeps text readable over the picture on every content page. */
-  --content-veil: none;
 
   /* The whole of the vibrancy dial. The macOS material behind the window
      already blurs and dims what it shows, so this alone decides how much of the
@@ -618,15 +613,6 @@
   --surface-raised: oklch(0.25 0 0);
   /* Keycaps and inline code ride on cards, so this stays a step above them. */
   --muted: oklch(0.36 0 0);
-  --content-image: url("./assets/carbon-backdrop.webp");
-  /* Heaviest at the left, where the photo's glow is blown out to white: at 88%
-     near-white prose still clears 4.5:1 over it. The blue limb past it needs
-     far less, so the veil eases off and leaves it showing. */
-  --content-veil: linear-gradient(
-    to right,
-    color-mix(in oklab, var(--background) 88%, transparent),
-    color-mix(in oklab, var(--background) 50%, transparent) 55%
-  );
 }
 
 /* On glass the frame's scrim already reads against the desktop showing through,
@@ -634,17 +620,6 @@
    outweighs the palette block above. */
 [data-theme="default"][data-mode="dark"][data-transparency] {
   --surface-sheet: transparent;
-}
-
-/* Over the photo the cards show it through: 70% of the card colour, which dims
-   the glow enough to read a title over. An 80% fill read as a slab and glass's
-   own 5.5% veil left labels on bare white. The composer a transcript scrolls
-   under takes `--veil-float` and its blur, as on glass. Scoped to the content
-   column: on the flat backdrop a see-through card is only a shade off the
-   page. Not on glass, where both tokens are veils already. */
-[data-theme="default"][data-mode="dark"]:not([data-transparency]) .content-backdrop {
-  --card: color-mix(in oklab, var(--surface-card) 70%, transparent);
-  --composer: var(--veil-float);
 }
 
 [data-theme="default"][data-mode="light"] {
@@ -1439,12 +1414,6 @@
     background-image:
       linear-gradient(135deg, transparent 0 52%, var(--surface-card) 52% 100%),
       linear-gradient(to bottom, var(--backdrop-top), var(--backdrop-bottom));
-  }
-
-  .content-backdrop {
-    background-image: var(--content-veil), var(--content-image);
-    background-size: cover;
-    background-position: center;
   }
 
   /* No bar at all. For a short strip of chips that scrolls sideways: a
