@@ -1335,6 +1335,38 @@ mod tests {
     use crate::{board::scratch, sink::Sink};
     use std::sync::{Arc, Mutex};
 
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn pdf_attachment_previews_the_first_page() -> Result<()> {
+        let board = scratch::open();
+        let source = board.dir.join("Résumé 1.pdf");
+        let original = include_bytes!("../fixtures/board-preview.pdf");
+        std::fs::write(&source, original)?;
+        let file = attach_file(&board.engine, &board.user(), source.to_str().unwrap()).await.unwrap();
+        assert_eq!(file["type"], "application/pdf");
+        assert_eq!(std::fs::read(file["path"].as_str().unwrap())?, original);
+        let bytes = std::fs::read(file["preview"].as_str().context("missing preview")?)?;
+        let preview = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?.to_rgb8();
+        assert_eq!(preview.dimensions(), (1200, 600));
+        // The first page is red and the second is blue.
+        let [r, g, b] = preview.get_pixel(600, 300).0;
+        assert!(r > 200 && g < 60 && b < 60, "unexpected color {r} {g} {b}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pdf_attachment_survives_preview_failure() -> Result<()> {
+        let board = scratch::open();
+        let source = board.dir.join("broken.pdf");
+        let original = b"%PDF-1.4\n";
+        std::fs::write(&source, original)?;
+        let file = attach_file(&board.engine, &board.user(), source.to_str().unwrap()).await.unwrap();
+        assert_eq!(file["type"], "application/pdf");
+        assert!(file.get("preview").is_none());
+        assert_eq!(std::fs::read(file["path"].as_str().unwrap())?, original);
+        Ok(())
+    }
+
     #[test]
     fn inbox_surfaces_replies_without_counting_handoff_copies() -> Result<()> {
         let board = scratch::open();
