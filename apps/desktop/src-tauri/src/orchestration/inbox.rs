@@ -533,7 +533,10 @@ pub(super) async fn withdraw_all(prefix: &str, reason: &str) -> Result<()> {
     let root = root().await?;
     for summary in records(&root).await? {
         if summary.state == DeliveryState::Accepted && summary.request_id.starts_with(prefix) {
-            withdraw(&summary.message_id, reason).await?;
+            // One unreadable record must not leave every later one deliverable.
+            if let Err(error) = withdraw(&summary.message_id, reason).await {
+                eprintln!("[inbox withdraw {}] {error:#}", summary.message_id);
+            }
         }
     }
     Ok(())

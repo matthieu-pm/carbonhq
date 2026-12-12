@@ -181,7 +181,7 @@ enum SessionCommand {
     CancelDelivery(DeliveryArgs),
     /// Print a session's open questions as JSON. Permission prompts are not listed.
     Questions(question::Questions),
-    /// Answer a question another session asked: one you started, or any from a terminal.
+    /// Answer a question another session asked: one you started or delegated a task to, or any from a terminal.
     Answer(question::Answer),
     /// Rename a session. Its title stays yours: no generated one replaces it.
     Rename(Rename),

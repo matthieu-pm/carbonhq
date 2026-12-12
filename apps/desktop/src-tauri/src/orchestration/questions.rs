@@ -4,6 +4,9 @@
 //! agent inbox, and `carbon session answer` lets it reply from the CLI.
 //!
 //! Questions only. A permission prompt is never routed: it stays with the user.
+//! Nor is anything pi asks: pi has no permission system, so its extensions gate
+//! actions through the same dialogs (a `confirm` like "Run rm -rf build?"),
+//! and nothing on the wire tells consent from a question.
 //!
 //! One inbox identity per question, derived from the child and the request,
 //! so the inbox's own dedupe means a notice is never sent twice, restarts
@@ -47,6 +50,9 @@ pub(crate) fn observe(event: &str, value: &Value) {
         let mut open = OPEN.lock().unwrap();
         match payload["type"].as_str() {
             Some("questions_asked") => {
+                if value["harness"] == "pi" {
+                    return;
+                }
                 let Some(request) = payload["requestId"].as_str() else { return };
                 open.entry(session.into()).or_default().insert(request.into(), payload.clone());
                 changes.push(Change::Opened { session: session.into(), request: request.into() });
@@ -131,6 +137,16 @@ pub(super) fn start() {
     });
 }
 
+/// A deleted session's questions die with it, and nothing emits a closing
+/// event once its index row is gone.
+pub(crate) async fn forget(session: &str) -> Result<()> {
+    let requests: Vec<String> = OPEN.lock().unwrap().remove(session).map(|c| c.into_keys().collect()).unwrap_or_default();
+    for request in requests {
+        inbox::withdraw(&notice_id(session, &request), "The session that asked was deleted before this notice was delivered.").await?;
+    }
+    Ok(())
+}
+
 /// No child outlives the server that ran it, so no question does either.
 pub(super) async fn recover_startup() -> Result<()> {
     inbox::withdraw_all(PREFIX, "The server restarted, and the question closed with its session's process.").await
@@ -207,7 +223,9 @@ pub(super) async fn request(request: QuestionRequest, app: &Sink) -> Result<Resp
         }
         QuestionRequest::Answer { session_id, request_id, answers, from_session_id } => {
             let child = store::get_session_index_item(&session_id).await?.context("no such session on this server")?;
-            check_caller(from_session_id.as_deref(), parent_of(&child).await?.as_deref()).await?;
+            let delegator = super::tasks::delegator(&session_id).await?;
+            let parents = [delegator.as_deref(), child.parent_session_id.as_deref()];
+            check_caller(from_session_id.as_deref(), &parents).await?;
             let card = open_card(&session_id, &request_id).with_context(|| format!(
                 "no open question {request_id} in session {session_id}: it was answered or withdrawn, or it is a permission prompt, which only the user answers"
             ))?;
@@ -228,13 +246,20 @@ fn view(card: &Value) -> Value {
     })
 }
 
-/// A caller inside a session must be the child's parent, as the kernel shows
-/// it; a plain terminal is the user. The socket is the user's own, so this
-/// stops a sibling answering by mistake rather than an attacker.
-async fn check_caller(claimed: Option<&str>, parent: Option<&str>) -> Result<()> {
-    let Some(claimed) = claimed else { return Ok(()) };
-    if parent != Some(claimed) {
-        bail!("only the session that started this one, or the user, can answer its questions");
+/// A caller inside a session must be the session that created the child or
+/// delegated it a task, as the kernel shows it. A terminal is the user, and a
+/// caller dropping its session ID to pass as one is refused: its process runs
+/// under some session's agent all the same.
+async fn check_caller(claimed: Option<&str>, parents: &[Option<&str>]) -> Result<()> {
+    let Some(claimed) = claimed else {
+        return match peer::inside_a_session().await {
+            Some(false) => Ok(()),
+            Some(true) => bail!("this caller runs inside a Carbon session but names none: answer from the session that started this one, with CARBON_SESSION_ID set"),
+            None => bail!("could not check where this caller runs, since a session is busy: try again"),
+        };
+    };
+    if !parents.contains(&Some(claimed)) {
+        bail!("only the session that started this one or delegated it a task, or the user, can answer its questions");
     }
     if peer::verified_session(Some(claimed)).await.is_none() {
         bail!("this caller is not verified as session {claimed}: answer from inside that session, or from a terminal");
@@ -303,6 +328,24 @@ mod tests {
         observe("agent_event", &event(&session, json!({"type": "turn_completed"})));
         // A question the next message can answer outlives its turn.
         assert_eq!(open(&session), ["c"]);
+    }
+
+    #[test]
+    fn a_pi_dialog_is_never_a_routed_question() {
+        let session = uuid::Uuid::now_v7().to_string();
+        let mut dialog = asked(&session, "confirm", false);
+        dialog["harness"] = json!("pi");
+        observe("agent_event", &dialog);
+        assert!(open(&session).is_empty());
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_deleted_session_drops_its_open_questions() {
+        let session = uuid::Uuid::now_v7().to_string();
+        observe("agent_event", &asked(&session, "q", true));
+        OPEN.lock().unwrap().get_mut(&session).unwrap().clear();
+        forget(&session).await.unwrap();
+        assert!(open(&session).is_empty());
     }
 
     #[test]

@@ -641,8 +641,10 @@ counting from 1; VALUE is an option's label, labels joined by commas where the
 question allows several, or your own words. A question left out is skipped.
 If the question is no longer listed, it was answered or withdrawn: do nothing.
 Only questions reach you. Permission cards stay with the user, and the CLI
-refuses to answer them. Only the session that started the child may answer
-from inside a session.
+refuses to answer them; so does anything a pi session asks, since pi's dialogs
+also gate actions. From inside a session, only the session that started the
+child or delegated it a task may answer, and dropping `CARBON_SESSION_ID` does
+not get around that.
 
 ## Recovering interrupted work
 

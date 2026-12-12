@@ -84,6 +84,22 @@ pub fn verified(claimed: Option<&str>, caller: Option<u32>, child: Option<u32>, 
     descends_from(caller, child, parent_of).then(|| claimed.to_owned())
 }
 
+/// Whether the socket caller runs inside any live session's agent, whatever it
+/// claims. `None` when that cannot be told: a session's slot stayed busy.
+/// A request forwarded from another machine has no local caller and is not.
+pub async fn inside_a_session() -> Option<bool> {
+    let children = crate::session::manager().child_pids(std::time::Duration::from_secs(2)).await?;
+    #[cfg(unix)]
+    {
+        let Some(caller) = caller_pid() else { return Some(false) };
+        Some(children.into_iter().any(|child| descends_from(caller, child, parent_pid)))
+    }
+    #[cfg(windows)]
+    {
+        Some(CALLER_PROCESS.try_with(|process| children.iter().any(|child| process.descends_from(*child))).unwrap_or(false))
+    }
+}
+
 /// [`verified`] against this server's live sessions and the kernel's process table.
 pub async fn verified_session(claimed: Option<&str>) -> Option<String> {
     let child = match claimed {

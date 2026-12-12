@@ -2413,6 +2413,19 @@ impl SessionManager {
 
     /// The agent process's pid, for finding what it started (a dev server is a
     /// descendant). `None` while no child is running.
+    /// Every live agent child's pid, or `None` when a slot stayed locked past
+    /// `wait`: a pi send holds its slot while blocked on a question, so an
+    /// unbounded wait here could wait on the answer it is checking.
+    pub async fn child_pids(&self, wait: std::time::Duration) -> Option<Vec<u32>> {
+        let slots: Vec<Slot> = self.sessions.lock().await.values().cloned().collect();
+        let mut pids = Vec::new();
+        for slot in slots {
+            let guard = tokio::time::timeout(wait, slot.lock()).await.ok()?;
+            pids.extend(guard.as_ref().and_then(|session| session.child.id()));
+        }
+        Some(pids)
+    }
+
     pub async fn child_pid(&self, session_id: &str) -> Option<u32> {
         let slot = self.existing(session_id).await?;
         let guard = slot.lock().await;
@@ -2496,6 +2509,11 @@ impl SessionManager {
             let slot = self.slot(session_id).await;
             let _guard = slot.lock().await;
             crate::orchestration::inbox::delete_target(session_id).await?;
+        }
+        // Its child dies with no closing turn once the index row is gone, so
+        // nothing else would withdraw a notice about its open questions.
+        if let Err(error) = crate::orchestration::questions::forget(session_id).await {
+            eprintln!("[child question err] {error:#}");
         }
         // A hidden child is drawn in this session's crew alone, so it goes with
         // it. Here rather than in the frontend, which holds one side of the

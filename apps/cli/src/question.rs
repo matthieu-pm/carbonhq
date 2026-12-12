@@ -35,7 +35,7 @@ pub fn list(args: Questions) -> Result<(), String> {
     print(super::send(Request::Question(request))?)
 }
 
-/// Answers one question card in another session, as its parent or from a terminal.
+/// Answers one question card in another session, as the session that started it or delegated it a task, or from a terminal.
 pub fn answer(args: Answer) -> Result<(), String> {
     let request = QuestionRequest::Answer {
         session_id: args.session_id,

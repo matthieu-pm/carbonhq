@@ -266,7 +266,9 @@ regression as well.
 child, and `task wait` only sees a question while the parent is waiting. The
 parent is the session that delegated the child's unfinished task, else the one
 that created it. Questions only: a permission prompt stays with the user, and
-the CLI refuses to answer one.
+the CLI refuses to answer one. **Nothing pi asks is routed**: pi has no
+permission system, so its extensions gate actions through the same `confirm`
+and `select` dialogs, and nothing on the wire tells consent from a question.
 
 - **Fed from `Sink::emit`**, like `tasks::live_event` and `atoms::asks::observe`.
   `observe` keeps the open cards in memory synchronously, so `session questions`
@@ -276,9 +278,13 @@ the CLI refuses to answer one.
   inbox already dedupes on it, so a notice is never sent twice, restarts included.
 - **A notice is withdrawn while it is only accepted**: on `permission_decided`,
   on a main-thread `turn_completed` (a blocking question holds its turn, so one
-  open then died with it), and at startup for every accepted one, since no child
-  outlives its server. A Codex question that a message answers
-  (`replyAsMessage`) outlives its turn and is withdrawn only by its decision.
+  open then died with it), on deleting the child (`questions::forget`, since a
+  child dying after its index row went emits no closing turn), and at startup
+  for every accepted one, since no child outlives its server. A Codex question
+  that a message answers (`replyAsMessage`) outlives its turn and is withdrawn
+  only by its decision. `tasks::live_event` drops it at the turn's end on
+  purpose: it does not block, and held in task state an unanswered one would
+  keep the task's result back for good.
 - **Delivery is the inbox's**: it waits for the parent's turn to end. A parent
   blocked in `task wait` sees the question there, and answering it withdraws
   the queued notice.
@@ -286,8 +292,13 @@ the CLI refuses to answer one.
   Board channel already shows the question to the user.
 - **`session answer` takes answers by position** and keys them by each
   question's text, which is what the harness matches. A caller inside a session
-  must be the child's parent, verified like `task adopt`; a terminal is the
-  user. A closed list (`freeText: false`) refuses a label it does not hold.
+  must be the session that created the child or delegated it a task, verified
+  like `task adopt`. A caller naming no session is the user only when its
+  process runs under no live agent (`peer::inside_a_session`), so `env -u
+  CARBON_SESSION_ID` gets an agent nowhere. That check reads every slot with a
+  2s bound, since a pi send holds its slot while blocked on a question, and a
+  busy slot refuses rather than guessing. A closed list (`freeText: false`)
+  refuses a label it does not hold.
 
 Run `python3 scripts/test-child-questions.py` after building `carbon-serve` and
 the CLI (`cargo build` in `apps/cli`).

@@ -107,11 +107,11 @@ carbon session questions <child-session-id>
 carbon session answer <child-session-id> <request-id> --answer 1="Local"
 ```
 
-`questions` prints the child's open questions as JSON, each with its `requestId`. `answer` takes `N=VALUE` once per question, counting from 1. VALUE is an option's label, several labels joined by commas where the question allows that, or the agent's own words. A question left out is skipped; `--skip` skips the whole card. From inside a session, only the child's parent may answer. From a terminal, you can answer any session's questions.
+`questions` prints the child's open questions as JSON, each with its `requestId`. `answer` takes `N=VALUE` once per question, counting from 1. VALUE is an option's label, several labels joined by commas where the question allows that, or the agent's own words. A question left out is skipped; `--skip` skips the whole card. From inside a session, only the session that started the child or delegated it a task may answer. From a terminal, you can answer any session's questions.
 
-The message waits for the parent's turn to end, like any other. If the question is answered first, in the app or with the CLI, the message is withdrawn. Each question sends at most one message, and a server restart withdraws any still waiting, since the question closed with it.
+The message waits for the parent's turn to end, like any other. If the question is answered first, in the app or with the CLI, or the child is stopped or deleted, the message is withdrawn. Each question sends at most one message, and a server restart withdraws any still waiting, since the question closed with it.
 
-Only questions are sent. Permission cards stay with you. Parents on another machine and Atoms are not told: an Atom's Board channel already shows the question to you.
+Only questions are sent. Permission cards stay with you, and so does anything a pi session asks: pi's dialogs also approve actions. Parents on another machine and Atoms are not told: an Atom's Board channel already shows the question to you.
 
 ## Check on sessions
 
