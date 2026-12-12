@@ -107,7 +107,8 @@ export function mountFooterWordmark(canvas) {
     }, { threshold: .25 });
     intersection.observe(canvas);
     image.addEventListener('load', start, { once: true });
-    image.src = '/design-proposals/carbon-for-designers/wordmark.svg';
+    // Sampling the finished halftone again would drop dots as the footer resizes.
+    image.src = '/design-proposals/carbon-for-designers/footer-mask.svg';
 
     return () => {
         image.removeEventListener('load', start);

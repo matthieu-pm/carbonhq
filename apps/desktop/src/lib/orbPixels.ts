@@ -1,16 +1,6 @@
-import { ORB_PATH } from "@/components/CarbonIcon";
 import type { MarkState } from "@/components/Orb";
+import { CELL, dots, VIEWBOX } from "./orbDots";
 
-/// The orb logo's pixels and what each activity state does to them (CBN-222).
-///
-/// Pure: `paint` turns a state and a time into cells, and the canvas in
-/// [LogoOrb](../components/LogoOrb.tsx) draws them. Positions are snapped to the
-/// logo's own grid every frame, so a moving pixel always lands on a cell and the
-/// mark stays pixel art in every state.
-
-/// The logo's 640-unit viewBox is a grid of 24-unit cells, the circle centred on it.
-export const CELL = 24;
-export const VIEWBOX = 640;
 const C = VIEWBOX / 2 / CELL;
 const TAU = Math.PI * 2;
 
@@ -41,10 +31,7 @@ const cell = (c: number, r: number): Cell => {
   return { c, r, x, y, d: Math.hypot(x, y), a: (Math.atan2(x, -y) + TAU) % TAU, n: noise(c, r), m: noise(r + 7, c + 3) };
 };
 
-/// Every lit cell of the logo. The path is horizontal runs, `M x y h w v24 h-w z`.
-export const LIT: Cell[] = [...ORB_PATH.matchAll(/M(\d+) (\d+)h(\d+)/g)].flatMap(([, x, y, w]) =>
-  Array.from({ length: +w / CELL }, (_, i) => cell(+x / CELL + i, +y / CELL)),
-);
+const LIT = dots.map(({ c, r }) => cell(c, r));
 
 const litKeys = new Set(LIT.map((k) => k.r * 64 + k.c));
 const isLit = (c: number, r: number) => litKeys.has(r * 64 + c);

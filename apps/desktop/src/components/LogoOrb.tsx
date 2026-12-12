@@ -1,16 +1,10 @@
 import { useEffect, useRef } from "react";
 
 import type { MarkState } from "@/components/Orb";
-import { CELL, VIEWBOX, paint } from "@/lib/orbPixels";
+import { orbDot, VIEWBOX } from "@/lib/orbDots";
+import { paint } from "@/lib/orbPixels";
 
-/// The orb logo as an activity mark (CBN-222): the logo's 25×25 pixels on a
-/// canvas, moved per state by [orbPixels](../lib/orbPixels.ts).
-///
-/// Canvas, not SVG: a state moves each of ~300 pixels on its own, which as DOM
-/// nodes is 300 style recalcs a frame per mark. Every mark shares one
-/// `requestAnimationFrame` loop capped at 30fps, reads one clock so marks in the
-/// same state move in step, and skips any mark off screen or in a hidden pane.
-
+// A shared clock keeps visible marks in sync and caps the whole sidebar at 30 fps.
 type Entry = {
   canvas: HTMLCanvasElement;
   state: MarkState;
@@ -75,8 +69,6 @@ function draw(e: Entry, now: number) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  // One path per opacity: adjacent cells filled as separate rects leave a
-  // hairline seam at fractional scales, while one path rasterizes as one shape.
   const paths = new Map<number, Path2D>();
   const t = reducedMotion?.matches ? 0 : timeOf(e, now);
   paint(reducedMotion?.matches ? "idle" : e.state, t, (c, r, alpha) => {
@@ -84,7 +76,9 @@ function draw(e: Entry, now: number) {
     if (key <= 0) return;
     let path = paths.get(key);
     if (!path) paths.set(key, (path = new Path2D()));
-    path.rect(c * CELL, r * CELL, CELL, CELL);
+    const { x, y, radius } = orbDot(c, r);
+    path.moveTo(x + radius, y);
+    path.arc(x, y, radius, 0, Math.PI * 2);
   });
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
