@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { IS_MAC } from "@/lib/platform";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
@@ -79,11 +80,11 @@ it("links the description, the result and the history as a channel does", async 
   expect(host.textContent).toContain("bad");
 });
 
-it("routes a plain click lit and a ⌘-click to a new tab", async () => {
+it("routes a plain click lit and a an accelerator click to a new tab", async () => {
   const seen: { target: string; newTab: boolean }[] = [];
   const anchors = await render((link) => seen.push({ target: link.target, newTab: wantsNewTab() }));
   act(() => { anchors[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
-  act(() => { anchors[1].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true })); });
+  act(() => { anchors[1].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: IS_MAC, ctrlKey: !IS_MAC })); });
   expect(seen).toEqual([
     { target: "https://example.com/changelog", newTab: false },
     { target: "https://www.wikipedia.org/wiki/SDK", newTab: true },

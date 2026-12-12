@@ -8,7 +8,7 @@ use crate::{
 };
 use std::collections::HashMap;
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 
 /// `anyhow::bail!` for a function returning [`Fail`]: `bail!` returns the bare
 /// `anyhow::Error`, which does not coerce, where `?` would have converted it.
@@ -33,16 +33,19 @@ mod automations;
 #[path = "board/board.rs"]
 mod board;
 pub mod binpath;
-#[cfg(all(feature = "cef", target_os = "macos"))]
+#[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
 #[path = "cef/cef.rs"]
 pub mod cef;
 // Compiled without the feature too: it needs nothing of CEF's, and that is
 // what keeps its types in `events.ts` and its tests in a bare `cargo test`.
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 pub mod chromium;
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+#[path = "cef/linux_runtime.rs"]
+pub mod chromium;
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 mod trackpad;
-#[cfg(all(feature = "desktop", target_os = "macos"))]
+#[cfg(feature = "desktop")]
 mod cli;
 // `carbon browser` on a server: a headless Chromium under the same verbs the
 // Mac's CEF answers. In the desktop build too, since that binary is also the
@@ -97,7 +100,9 @@ pub mod mcp;
 #[cfg(feature = "desktop")]
 pub mod quit;
 #[cfg(feature = "desktop")]
-pub mod launchd;
+#[cfg_attr(target_os = "linux", path = "linux_service.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "launchd.rs")]
+mod desktop_service;
 // The desktop app serves too, behind Remote access (remote_access.rs).
 #[cfg(any(feature = "serve", feature = "desktop"))]
 pub mod serve;
@@ -894,18 +899,18 @@ async fn mark_session_read(
 #[cfg(feature = "desktop")]
 #[tauri::command]
 fn browser_open(session_id: String, url: String, new_tab: bool, background: Option<bool>) -> Result<(), String> {
-    #[cfg(all(feature = "cef", target_os = "macos"))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
     {
         cef::browser_open(session_id, url, new_tab, background.unwrap_or(false))
     }
-    #[cfg(not(all(feature = "cef", target_os = "macos")))]
+    #[cfg(not(all(feature = "cef", any(target_os = "macos", target_os = "linux"))))]
     {
         let _ = (session_id, url, new_tab, background);
         Err("The built-in browser is unavailable in this build of Carbon.".into())
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", target_os = "macos"))]
 /// Runs only the installation notice, so the normal frontend cannot start helpers from a temporary copy.
 fn show_install_notice(mut context: tauri::Context<tauri::Wry>, message: String) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -944,13 +949,16 @@ pub fn run() {
     // window nobody could report from — is covered like any other.
     analytics::install_panic_hook();
     let context = tauri::generate_context!();
-    if let Err(error) = launchd::check_install_location() {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = desktop_service::check_install_location() {
         show_install_notice(context, error.to_string());
         return;
     }
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_macos_permissions::init())
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_macos_permissions::init());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -961,15 +969,7 @@ pub fn run() {
         .manage(quit::PendingQuit::default())
         .manage(transcription::TranscriptionState::default())
         .menu(quit::menu)
-        .on_menu_event(|app, event| {
-            if event.id() == quit::QUIT_ID {
-                quit::request(app);
-            } else if event.id() == updater::CHECK_UPDATE_ID {
-                if let Err(e) = app.emit(updater::CHECK_UPDATE_REQUESTED, ()) {
-                    eprintln!("[check update emit err] {e}");
-                }
-            }
-        })
+        .on_menu_event(quit::on_menu_event)
         .on_window_event(|window, event| {
             // The dialog answers with `confirm_quit`, which exits outright — so
             // this arm never has to let a close through.
@@ -981,29 +981,28 @@ pub fn run() {
         .setup(|app| {
             // Chromium first: it patches NSApp and starts its pump, and every
             // window already exists here for it to parent a view into.
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::init(app.handle());
             #[cfg(target_os = "macos")]
             trackpad::watch(app.handle());
-            #[cfg(target_os = "macos")]
             cli::install();
             // Dictations kept past a failure. Pruning on write alone left the
             // last one on disk forever, since nothing else sweeps them and a
             // reader who gives up after one failure writes no more.
             tauri::async_runtime::spawn(transcription::recordings::prune());
             transcription::serve_host(app.handle());
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             transcription::stop_on_sleep(app.handle());
 
-            // Sessions live in the background server launchd runs from this
+            // Sessions live in the background server started from this
             // binary, which owns the data, the orchestration socket and
             // Remote access. The app is its client, through the same
             // connections remote servers use — a dead one costs its own row.
             // See MAC-SERVER-PLAN.md.
             let sink = Sink::from(app.handle());
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = launchd::ensure().await {
-                    eprintln!("[launchd err] {e:#}");
+                if let Err(e) = desktop_service::ensure().await {
+                    eprintln!("[desktop service err] {e:#}");
                 }
                 servers::start(sink).await;
             });
@@ -1090,39 +1089,39 @@ pub fn run() {
             markdown_export::save_svg_file,
             markdown_export::save_canvas_binary,
             browser_open,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_tabs,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_history,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_activate,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_close,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_cancel_download,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_downloads,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_download_action,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_move,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_nav,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_layout,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_shutter_ready,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_devtools,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_annotate,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             cef::browser_snapshot,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             chromium::chromium_status,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             chromium::chromium_download,
-            #[cfg(all(feature = "cef", target_os = "macos"))]
+            #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
             chromium::chromium_remove,
             notifications::notify_session,
             updater::check_update,
@@ -1165,7 +1164,7 @@ pub fn run() {
             // kill still gets past this — see `Known issues`.
             if matches!(event, tauri::RunEvent::Exit) {
                 transcription::audio::restore_other_audio();
-                #[cfg(all(feature = "cef", target_os = "macos"))]
+                #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
                 cef::save_now();
                 // Tao ends the process with `process::exit`, which runs the C
                 // atexit chain — and ggml-metal's global device registry frees

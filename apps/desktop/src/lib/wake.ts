@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE_LOWER } from "@/lib/platform";
 import type { ServerInfo, Stage } from "@/types/events";
 
 /// A machine's wake command: one line this Mac runs through the login shell
@@ -5,7 +6,7 @@ import type { ServerInfo, Stage } from "@/types/events";
 
 /// Under every wake field, in Settings and in Add server.
 export const WAKE_HINT =
-  "Runs on this Mac when the machine doesn't answer, using the provider CLI's own login. Never put a secret in it.";
+  `Runs on ${LOCAL_MACHINE_LOWER} when the machine doesn't answer, using the provider CLI's own login. Never put a secret in it.`;
 
 export const WAKE_PLACEHOLDER = "boat resume bx_4zkx5a6c";
 

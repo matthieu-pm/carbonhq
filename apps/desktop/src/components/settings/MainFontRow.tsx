@@ -6,7 +6,6 @@ import SettingRow from "@/components/settings/SettingRow";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DEFAULT_FONT_STACK, fontStack, refreshFonts, setMainFont, useMainFont } from "@/lib/fonts";
-import { IS_MAC } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_FONT_LABEL = "Carbon default (Carbon Sans)";
@@ -48,9 +47,7 @@ export default function MainFontRow() {
       id={id}
       label="Main font"
       description={
-        !IS_MAC
-          ? "Installed fonts are available in the macOS app."
-          : error ?? (unavailable
+        error ?? (unavailable
               ? `${selected} is unavailable. Carbon is using Carbon Sans.`
               : undefined)
       }
@@ -67,7 +64,7 @@ export default function MainFontRow() {
         }}
       >
         <Popover.Trigger asChild>
-          <Button id={id} variant="outline" size="sm" disabled={!IS_MAC} className="w-56 justify-between font-normal">
+          <Button id={id} variant="outline" size="sm" className="w-56 justify-between font-normal">
             <span className="truncate">{selected && !unavailable && !error ? selected : DEFAULT_FONT_LABEL}</span>
             <ChevronDownOutline18 className="size-3 shrink-0 opacity-60" />
           </Button>

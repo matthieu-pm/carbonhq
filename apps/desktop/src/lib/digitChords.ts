@@ -144,7 +144,7 @@ export function usableMods(m: Mods): boolean {
 /// The caps, in the order the registry draws its own.
 export function modCaps(m: Mods): string[] {
   return [
-    m.meta && (IS_MAC ? "⌘" : "Win"),
+    m.meta && (IS_MAC ? "⌘" : "Super"),
     m.ctrl && (IS_MAC ? "⌃" : "Ctrl"),
     m.alt && (IS_MAC ? "⌥" : "Alt"),
     m.shift && "Shift",

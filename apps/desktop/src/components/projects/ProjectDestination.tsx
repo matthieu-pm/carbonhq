@@ -5,6 +5,8 @@ import ProfileIcon from "@/components/ProfileIcon";
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { LOCAL, serverOfPath } from "@/lib/transport";
+import { focusComposer } from "@/lib/composerFocus";
 import { projectAppearance } from "@/lib/projectAppearance";
 import { cn } from "@/lib/utils";
 import type { Project } from "@/types/events";
@@ -18,6 +20,7 @@ export type DestinationOption = {
 };
 
 type Props = {
+  headline?: boolean;
   options: DestinationOption[];
   value: string | null;
   open: boolean;
@@ -27,11 +30,17 @@ type Props = {
   onLink: (project: Project) => void;
 };
 
+// The headline's project name: dotted at rest, solid while hovered, open or
+// focused, since a ring around a word mid-sentence read as a stray box. 1.2px,
+// since 1px dots at this size blur into a line.
+const HEADLINE_TRIGGER =
+  "cursor-pointer underline decoration-dotted decoration-[1.2px] underline-offset-[0.22em] decoration-muted-foreground/60 transition-colors outline-none hover:text-muted-foreground hover:decoration-solid focus-visible:decoration-solid focus-visible:decoration-foreground aria-expanded:text-muted-foreground aria-expanded:decoration-solid";
+
 const row = "flex h-8 w-full min-w-0 items-center gap-2 rounded-full px-2.5 text-left text-ui hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring outline-none";
 const selected = "bg-foreground/[0.065] font-medium text-foreground hover:bg-foreground/[0.065] dark:bg-foreground/10";
 const heading = "flex h-7 items-center px-2.5 text-xs font-medium text-muted-foreground";
 
-export default function ProjectDestination({ options, value, open, onOpen, onPick, onAttach, onLink }: Props) {
+export default function ProjectDestination({ headline, options, value, open, onOpen, onPick, onAttach, onLink }: Props) {
   const currentRow = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [offset, setOffset] = useState(4);
@@ -66,18 +75,27 @@ export default function ProjectDestination({ options, value, open, onOpen, onPic
       <Tooltip>
         <TooltipTrigger asChild>
           <Popover.Trigger asChild>
-            <Button ref={trigger} type="button" variant="ghost" size="sm"
-              aria-label={device ? `Project and machine, ${picked?.project.name}, ${device.name}` : "Select project"}
-              className="min-w-0 max-w-56 shrink gap-1.5 px-1.5 text-ui text-muted-foreground aria-expanded:bg-foreground/[0.065] aria-expanded:text-foreground">
-              <Folder className="size-3.5 fill-current" />
-              <span className="truncate">{picked?.project.name ?? "Select project"}</span>
-              {device && <>
-                <ChevronRight className="size-3" />
-                <device.icon className="size-3.5" />
-                <span className="truncate">{device.name}</span>
-              </>}
-              <ChevronDown className="size-3" />
-            </Button>
+            {headline ? (
+              <button ref={trigger} type="button" className={HEADLINE_TRIGGER} title={device?.label}>
+                {picked?.project.name}
+                {device && serverOfPath(device.path) !== LOCAL && (
+                  <span className="text-muted-foreground/50">-{device.name}</span>
+                )}
+              </button>
+            ) : (
+              <Button ref={trigger} type="button" variant="ghost" size="sm"
+                aria-label={device ? `Project and machine, ${picked?.project.name}, ${device.name}` : "Select project"}
+                className="min-w-0 max-w-56 shrink gap-1.5 px-1.5 text-ui text-muted-foreground aria-expanded:bg-foreground/[0.065] aria-expanded:text-foreground">
+                <Folder className="size-3.5 fill-current" />
+                <span className="truncate">{picked?.project.name ?? "Select project"}</span>
+                {device && <>
+                  <ChevronRight className="size-3" />
+                  <device.icon className="size-3.5" />
+                  <span className="truncate">{device.name}</span>
+                </>}
+                <ChevronDown className="size-3" />
+              </Button>
+            )}
           </Popover.Trigger>
         </TooltipTrigger>
         {!open && (device || options.length > 1) && <TooltipContent className="flex flex-col items-start gap-1">
@@ -87,6 +105,10 @@ export default function ProjectDestination({ options, value, open, onOpen, onPic
       </Tooltip>
       <Popover.Portal>
         <Popover.Content align="start" sideOffset={offset} collisionPadding={10} aria-label="Project and machine"
+          onCloseAutoFocus={headline ? (event) => {
+            event.preventDefault();
+            focusComposer();
+          } : undefined}
           onOpenAutoFocus={(event) => {
             if (!currentRow.current) return;
             event.preventDefault();

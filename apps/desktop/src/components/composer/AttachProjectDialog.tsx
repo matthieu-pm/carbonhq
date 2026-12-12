@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE_LOWER } from "@/lib/platform";
 import { homeDir } from "@tauri-apps/api/path";
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronDown, Folder } from "lucide-react";
@@ -164,7 +165,7 @@ export default function AttachProjectDialog({
   const shown = (repos ?? []).filter(
     (r) => !needle || r.slug.toLowerCase().includes(needle) || r.description?.toLowerCase().includes(needle),
   );
-  const where = server === LOCAL ? "this Mac" : serverName(server);
+  const where = server === LOCAL ? LOCAL_MACHINE_LOWER : serverName(server);
   // A pick the search has since hidden is not one the reader can see they
   // are attaching.
   const repo = shown.find((r) => r.slug === picked);

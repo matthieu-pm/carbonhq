@@ -1,3 +1,4 @@
+import { SHOW_IN_FILES, FILE_MANAGER } from "@/lib/platform";
 import { ArrowDown, Check, CodeXml, Download, Ellipsis, File, FolderOpen, Image, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useId, useState } from "react";
@@ -88,12 +89,12 @@ function DownloadRow({ entry, run, copy }: {
         <Tooltip>
           <TooltipTrigger asChild>
             <Button type="button" variant="ghost" size="icon"
-              className={cn(quietIcon, rowControlShape, "hover:bg-transparent dark:hover:bg-transparent")} aria-label="Show in Finder"
+              className={cn(quietIcon, rowControlShape, "hover:bg-transparent dark:hover:bg-transparent")} aria-label={SHOW_IN_FILES}
               disabled={!available} onClick={reveal}>
               <FolderOpen className="size-3.5" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="top" className="z-[80]">Show in Finder</TooltipContent>
+          <TooltipContent side="top" className="z-[80]">{SHOW_IN_FILES}</TooltipContent>
         </Tooltip>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
@@ -110,7 +111,7 @@ function DownloadRow({ entry, run, copy }: {
             ) : (
               <>
                 <DropdownMenuItem className={itemClass} disabled={!available} onSelect={open}>Open</DropdownMenuItem>
-                <DropdownMenuItem className={itemClass} disabled={!available} onSelect={reveal}>Show in Finder</DropdownMenuItem>
+                <DropdownMenuItem className={itemClass} disabled={!available} onSelect={reveal}>{SHOW_IN_FILES}</DropdownMenuItem>
               </>
             )}
             <DropdownMenuItem className={itemClass} disabled={!entry.url} onSelect={() => copy(entry.url, "Address copied")}>Copy address</DropdownMenuItem>
@@ -178,12 +179,12 @@ export default function BrowserDownloads({ className }: { className?: string }) 
             <h2 id={title} className="text-[13px]/[18px] font-medium">Downloads</h2>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" className={cn(quietIcon, itemShape)} aria-label="Show Downloads folder in Finder"
+                <Button type="button" variant="ghost" size="icon" className={cn(quietIcon, itemShape)} aria-label={`Show Downloads folder in ${FILE_MANAGER}`}
                   onClick={() => run(browserDownloadAction({ kind: "folder" }))}>
                   <FolderOpen className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top" className="z-[80]">Show Downloads folder in Finder</TooltipContent>
+              <TooltipContent side="top" className="z-[80]">{`Show Downloads folder in ${FILE_MANAGER}`}</TooltipContent>
             </Tooltip>
           </div>
           {problem && <p role="alert" className="px-2 py-1 text-xs text-destructive">{problem}</p>}
@@ -221,7 +222,7 @@ export function BrowserDownloadNotice({ sessionId }: { sessionId: string }) {
             setProblem(null);
             void browserDownloadAction({ kind: "reveal", id: notice.id })
               .catch((error: unknown) => setProblem({ id: notice.id, message: String(error) }));
-          }}>Show in Finder</Button>
+          }}>{SHOW_IN_FILES}</Button>
         </>
       ) : (
         <span className="min-w-0 flex-1 break-words">Couldn’t download {notice.name}. {notice.error}</span>

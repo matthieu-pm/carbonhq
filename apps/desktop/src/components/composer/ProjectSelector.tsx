@@ -12,8 +12,10 @@ export default function ProjectSelector({
   value,
   onSelect,
   onAttached,
+  headline = false,
 }: {
   projects: MachineProject[];
+  headline?: boolean;
   value: string | null;
   onSelect: (path: string) => void;
   onAttached: (server: ServerId, list: Project[]) => void;
@@ -36,7 +38,7 @@ export default function ProjectSelector({
 
   return (
     <>
-      <ProjectDestination options={options} value={value} open={open} onOpen={setOpen}
+      <ProjectDestination headline={headline} options={options} value={value} open={open} onOpen={setOpen}
         onPick={onSelect} onAttach={() => setAttaching(true)} onLink={setLink} />
       <AttachProjectDialog
         open={attaching || !!link}

@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test:download": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test scripts/linux-download.test.mjs",
     "test:newsletter": "node --test scripts/newsletter.test.mjs",
     "test:changelog": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test scripts/changelog.test.mjs",
     "test:showcase": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test scripts/showcase.test.mjs",

@@ -225,7 +225,9 @@ Hover delay symmetric (150ms): keep cursor merely passing through from popping r
 
 ## New task home
 
-**The new task page is a home: logo, composer, then five cards.** A bare composer in an empty window said nothing about what was going on. The cards are Activity, Recent sessions, Usage, Pull requests and This week ([HomeCards](src/components/home/HomeCards.tsx)). **They draw with no sessions in scope too, each in its empty state.** Hiding them was the first version, on the reasoning that five empty cards under a first prompt are chrome about work that has not happened. It read as the page breaking instead: switch to an empty profile or filter to an empty project and the home turned back into a bare composer, with nothing saying why.
+**The new task page is a home: headline, composer, then five cards.** A bare composer in an empty window said nothing about what was going on. The cards are Activity, Recent sessions, Usage, Pull requests and This week ([HomeCards](src/components/home/HomeCards.tsx)). **They draw with no sessions in scope too, each in its empty state.** Hiding them was the first version, on the reasoning that five empty cards under a first prompt are chrome about work that has not happened. It read as the page breaking instead: switch to an empty profile or filter to an empty project and the home turned back into a bare composer, with nothing saying why.
+
+**The headline asks where the task will run: Carbon's mark over "What should we build in <project>?"** ([NewTaskHeading](src/components/home/NewTaskHeading.tsx)). The project's name opens the composer's own project menu, so the place a task lands is named and changed where the eye starts. The "Carbon" wordmark stood there first and said nothing the window's title did not. With no project the question has nothing to name, so it reads "Build what's next".
 
 **Every figure is one the app already holds.** Session index, the sidebar's PR marks, subscription usage. So what is absent is absent on purpose: no lines changed, no merged-PR count, since neither is recorded anywhere and a number guessed from partial marks is worse than no number.
 

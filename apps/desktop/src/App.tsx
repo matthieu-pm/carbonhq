@@ -1,3 +1,4 @@
+import { IS_MAC } from "@/lib/platform";
 import { useCanvasDesktop } from "@/hooks/useCanvasDesktop";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
@@ -84,6 +85,7 @@ import { usePrReady } from "@/hooks/usePrReady";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
 import HandoffRow from "@/components/composer/HandoffRow";
 import HomeCards, { type ProfileHeatmap } from "@/components/home/HomeCards";
+import NewTaskHeading from "@/components/home/NewTaskHeading";
 import { trackFeature } from "@/lib/analytics";
 import { handoffActions } from "@/lib/handoff";
 import { prTabVisible, usePullRequest } from "@/hooks/usePullRequest";
@@ -722,7 +724,7 @@ function App() {
       else goToSession(() => void selectAndLeaveCrew(landing.sessionId));
     } else if (landing.kind === "refused") {
       pushNotice({ sessionId: "atoms-link", kind: "link-refused", label: "Can’t open in a new tab",
-        detail: "This opens outside Atoms. Click it without ⌘ to go there." });
+        detail: `This opens outside Atoms. Click it without ${IS_MAC ? "⌘" : "Ctrl"} to go there.` });
     }
   };
   const goAtoms = (view: AtomsView, click = atomsClick()) => landAtoms({ kind: "view", view }, click);
@@ -3696,6 +3698,14 @@ function App() {
       busy={busy}
       sessionId={composerKey}
       isNewTask={!shownSession}
+      heading={
+        <NewTaskHeading
+          projects={sidebarProjects}
+          projectPath={projectPath}
+          onSelectProject={handleSelectProject}
+          onAttachProject={(server, list) => handleAttachProject(server, list, space)}
+        />
+      }
       target={composerTarget}
       issuesConnected={issuesConnected}
       issueTrackers={integrations.connected}

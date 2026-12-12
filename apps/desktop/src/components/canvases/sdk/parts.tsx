@@ -1,3 +1,4 @@
+import { shortcutCaps } from "@/lib/platform";
 import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from "react";
 import { usePart, usePrimitive } from "@ui-sdk/react/primitive";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/react/toolbar";
@@ -119,7 +120,7 @@ const toolSlots: { label: string; items: ToolItem[] }[] = [
 ];
 /** A shortcut as key caps, written the way the menus show it: "⌥⌘G" draws ⌥, ⌘ and G. */
 export function Shortcut({ keys }: { keys: string }) {
-  return Array.from(keys).map((k) => <Kbd key={k}>{k}</Kbd>);
+  return shortcutCaps(keys).map((k, i) => <Kbd key={i}>{k}</Kbd>);
 }
 
 type Api = ReturnType<typeof usePrimitive<typeof canvasEditor>>["api"];

@@ -36,7 +36,6 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
         output.status.success(),
         "Fontconfig failed to enumerate installed fonts"
     );
-    let mut faces = Vec::new();
     let home = std::env::home_dir();
     let user_dirs = [
         home.as_ref().map(|h| h.join(".fonts")),
@@ -46,12 +45,26 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
             .or_else(|| home.map(|h| h.join(".local/share")))
             .map(|p| p.join("fonts")),
     ];
-    for line in std::str::from_utf8(&output.stdout)?.lines() {
+    Ok(fontconfig_faces(
+        std::str::from_utf8(&output.stdout)?,
+        families,
+        &user_dirs,
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn fontconfig_faces(
+    output: &str,
+    families: &[String],
+    user_dirs: &[Option<std::path::PathBuf>],
+) -> Vec<Value> {
+    let mut faces = Vec::new();
+    for line in output.lines() {
         let fields: Vec<_> = line.splitn(4, '\t').collect();
         let [names, weight, slant, path] = fields[..] else {
             continue;
         };
-        for family in names.split(',').filter(|name| {
+        for family in names.split(',').map(str::trim).filter(|name| {
             families
                 .iter()
                 .any(|f| f.to_lowercase() == name.to_lowercase())
@@ -88,7 +101,7 @@ async fn installed(families: &[String]) -> Result<Vec<Value>> {
             );
         }
     }
-    Ok(faces)
+    faces
 }
 
 fn report(family: &str, inventory: Option<&[Value]>) -> Value {
@@ -160,6 +173,23 @@ pub(super) async fn lookup(families: &[String]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn fontconfig_preserves_weight_ranges_aliases_and_installation_source() {
+        let faces = fontconfig_faces(
+            "Example, Example Alias\t[0 210]\t100\t/home/test/.local/share/fonts/example.ttf\nOther\t80\t0\t/usr/share/fonts/other.ttf\n",
+            &["Example Alias".into(), "Other".into()],
+            &[Some(std::path::PathBuf::from("/home/test/.local/share/fonts"))],
+        );
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces[0]["minWeight"], 100);
+        assert_eq!(faces[0]["maxWeight"], 900);
+        assert_eq!(faces[0]["source"], "user-installed");
+        assert_eq!(faces[0]["style"], "italic");
+        assert_eq!(faces[1]["minWeight"], 400);
+        assert_eq!(faces[1]["source"], "system");
+    }
 
     #[test]
     fn registry_failure_preserves_known_renderer_fonts() {

@@ -6,6 +6,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { groupProjects } from "@/lib/projectMachines";
 import { invoke, qualify } from "@/lib/transport";
 import type { Project } from "@/types/events";
+import NewTaskHeading from "@/components/home/NewTaskHeading";
+import { registerComposer } from "@/lib/composerFocus";
 import ProjectSelector from "./ProjectSelector";
 
 vi.mock("@/lib/transport", async (original) => ({ ...await original<typeof import("@/lib/transport")>(), invoke: vi.fn() }));
@@ -48,4 +50,19 @@ it("chooses a qualified checkout and wakes a sleeping machine without changing t
   expect(pick).not.toHaveBeenCalled();
   await click("Devbox");
   expect(pick).toHaveBeenCalledWith(path);
+
+  const composer = document.createElement("textarea");
+  document.body.append(composer);
+  registerComposer(composer);
+  onTestFinished(() => {
+    registerComposer(null);
+    composer.remove();
+  });
+  await act(async () => root.render(<TooltipProvider>
+    <NewTaskHeading projects={projects} projectPath={path} onSelectProject={pick} onAttachProject={vi.fn()} />
+  </TooltipProvider>));
+  await click("Carbon-Devbox");
+  await click("This Mac");
+  expect(pick).toHaveBeenLastCalledWith(mac.path);
+  await vi.waitFor(() => expect(document.activeElement).toBe(composer));
 });

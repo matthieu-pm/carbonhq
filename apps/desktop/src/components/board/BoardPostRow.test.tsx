@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { IS_MAC } from "@/lib/platform";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -94,11 +95,11 @@ it("never makes a javascript: link clickable, and escapes what the text holds", 
   expect(host.querySelector("a[href='https://example.org/a']")?.textContent).toBe("bold & co");
 });
 
-it("hands a plain click to the Board as a lit open, and ⌘-click as a new-tab one", async () => {
+it("hands a plain click to the Board as a lit open, and an accelerator click as a new-tab one", async () => {
   const seen: { link: BoardLink; newTab: boolean }[] = [];
   const anchors = await render((link) => seen.push({ link, newTab: wantsNewTab() }));
   act(() => { anchors[0].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })); });
-  act(() => { anchors[2].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true })); });
+  act(() => { anchors[2].dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: IS_MAC, ctrlKey: !IS_MAC })); });
   expect(seen).toEqual([
     { link: { kind: "url", label: "https://github.com/matthieu-pm/carbonhq/pull/1", target: "https://github.com/matthieu-pm/carbonhq/pull/1" }, newTab: false },
     { link: { kind: "url", label: "https://example.com/guide?x=1&y=2", target: "https://example.com/guide?x=1&y=2" }, newTab: true },
