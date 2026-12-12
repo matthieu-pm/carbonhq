@@ -9,6 +9,8 @@ on:
       - "apps/desktop/src-tauri/tauri.windows.conf.json"
       - "apps/desktop/src-tauri/.cargo/config.toml"
       - "apps/desktop/src-tauri/windows/**"
+      - "apps/desktop/src-tauri/src/ssh.rs"
+      - "apps/desktop/src-tauri/src/ssh/*.ps1"
       - "apps/desktop/scripts/windows-smoke.ps1"
       - "apps/cli/build.rs"
       - "apps/cli/src/setup/windows.rs"

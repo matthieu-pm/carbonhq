@@ -60,7 +60,7 @@ function Test-EmbeddedBrowser([string] $sessionId) {
     }
 }
 
-function Invoke-SSHScript([string] $Body, [string] $InputFile) {
+function Invoke-SSHScript([string] $Body, [string] $InputFile, [int] $ExpectedExit = 0) {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Body))
     $info = [Diagnostics.ProcessStartInfo]::new('powershell.exe', "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded")
     $info.UseShellExecute = $false
@@ -77,7 +77,7 @@ function Invoke-SSHScript([string] $Body, [string] $InputFile) {
         }
         $process.StandardInput.Close()
         if (!$process.WaitForExit(120000)) { throw 'Windows SSH script timed out' }
-        if ($process.ExitCode -ne 0) {
+        if ($process.ExitCode -ne $ExpectedExit) {
             if ($InputFile) { Write-Host $output.GetAwaiter().GetResult() }
             throw "Windows SSH script failed ($($process.ExitCode))"
         }
@@ -89,6 +89,12 @@ function Invoke-SSHScript([string] $Body, [string] $InputFile) {
 $receiver = Get-Content src-tauri/src/ssh/install-windows.ps1 -Raw
 $receiver = $receiver.Replace("'/S'", "'/S /D=$install'")
 $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash
+$truncated = Join-Path $env:RUNNER_TEMP 'incomplete-setup.bin'
+[IO.File]::WriteAllBytes($truncated, [byte[]](77, 90))
+$refused = Invoke-SSHScript "`$expected = '$hash'; $receiver" $truncated 1
+if ($refused -notcontains 'The Windows installer transfer was incomplete.') {
+    throw 'The Windows SSH receiver did not detect the incomplete transfer'
+}
 $null = Invoke-SSHScript "`$expected = '$hash'; $receiver" $installer[0].FullName
 try {
     foreach ($file in @('carbon-helper.exe', 'CarbonDesktop.exe', 'bin/carbon.exe', 'bin/carbon-serve.exe')) {
