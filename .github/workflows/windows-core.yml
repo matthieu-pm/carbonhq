@@ -52,4 +52,4 @@ jobs:
             atoms::shared::tests:: atoms::windows_fs::tests:: store::windows_files:: `
             store::tests::private_file_replacement store::tests::file_lock_excludes `
             store::tests::junction_checks store::tests::windows_worktree `
-            local_servers::tests::
+            canvas_media::tests:: local_servers::tests::

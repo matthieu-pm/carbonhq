@@ -233,12 +233,12 @@ impl Replica {
         let home = home.canonicalize()?;
         #[cfg(windows)]
         let home = std::path::absolute(home)?;
-        let home_fd = disk::open(&home)?;
-        let atoms = directory(&home_fd, "atoms", true)?;
-        directory(&atoms, "shared", true)?;
-        let state = directory(&home_fd, "atoms-shared-state", true)?;
+        let home_fd = disk::open(&home).context("Open the sync home")?;
+        let atoms = directory(&home_fd, "atoms", true).context("Open the Atoms directory")?;
+        directory(&atoms, "shared", true).context("Open shared files")?;
+        let state = directory(&home_fd, "atoms-shared-state", true).context("Open the sync state directory")?;
         let identity = home.join("atoms-shared-state/replica");
-        let id = match disk::state_file(&state, "replica")? {
+        let id = match disk::state_file(&state, "replica").context("Read the replica identifier")? {
             Some(mut file) => {
                 let mut text = String::new();
                 file.read_to_string(&mut text)?;
@@ -246,12 +246,12 @@ impl Replica {
             }
             None => {
                 let id = Uuid::new_v4();
-                store::write_private_atomic(&identity, id.to_string().as_bytes())?;
+                store::write_private_atomic(&identity, id.to_string().as_bytes()).context("Save the replica identifier")?;
                 id
             }
         };
         let replica = Self { home, id };
-        replica.uploads()?;
+        replica.uploads().context("Open shared uploads")?;
         Ok(replica)
     }
 
@@ -261,7 +261,7 @@ impl Replica {
 
     fn root(&self) -> Result<Directory> {
         let atoms = directory(&self.home_dir()?, "atoms", false)?;
-        Ok(directory(&atoms, "shared", true)?)
+        Ok(directory(&atoms, "shared", true).context("Open shared files")?)
     }
 
     fn uploads(&self) -> Result<Directory> {
@@ -277,7 +277,7 @@ impl Replica {
     fn manifest(&self) -> Result<Manifest> {
         let _guard = MUTATION.lock().unwrap();
         let mut observed = Scan::default();
-        scan(&self.root()?, "", &mut observed)?;
+        scan(&self.root()?, "", &mut observed).context("Scan shared files")?;
         let mut changes = self.changes()?;
         let paths: BTreeSet<_> = observed
             .files
@@ -299,7 +299,7 @@ impl Replica {
             }
         }
         if dirty {
-            self.save_changes(&changes)?;
+            self.save_changes(&changes).context("Save shared revisions")?;
         }
         Ok(Manifest {
             replica: self.id,
