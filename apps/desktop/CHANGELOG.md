@@ -33,6 +33,25 @@ reads:
   roadmap's vote store from `apps/web/.env.local` (`vercel env pull`) and
   freezes the counts here.
 
+## 0.33.7 · 2026-12-12 · beta · notify
+
+### New
+
+- **Set up new worktrees automatically.** Choose files to copy and commands to run in `carbon.json`. Setup runs in the background. Use `carbon session setup --wait` before building or testing.
+- **Watch a pull request from its session.** Run `carbon pr watch` to wake the agent when checks pass or fail, someone reviews or comments, or the branch has a conflict.
+- **Follow another session from the CLI.** Use `carbon session read` to read its transcript and `carbon session wait` to wait for its turn to finish.
+- **Parent sessions can answer a child’s questions.** The parent sees the question and its options. Permission requests still go to you.
+
+### Improved
+
+- **Agents can give a child fewer permissions.** Use `carbon session new --permission-mode plan` for a read-only review. Agents can’t start or steer work with more permissions than they have.
+- **Settings → Servers keeps the machine list in view** while you edit the selected machine.
+- **Worktree and branch controls now share the composer’s “…” menu.** Permission labels are shorter.
+
+### Contributors
+
+@matthieu-pm
+
 ## 0.33.6 · 2026-12-12 · beta · notify
 
 ### New
