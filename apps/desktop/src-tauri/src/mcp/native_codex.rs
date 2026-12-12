@@ -321,7 +321,6 @@ impl Connection {
         let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))?;
         let read = runtime.clone();
         let task = tokio::spawn(async move {
-            let _tree = tree;
             let lines = async {
                 loop {
                     let mut line = Vec::new();
@@ -393,6 +392,8 @@ impl Connection {
             {
                 let _ = child.kill().await;
             }
+            // Descendants can still hold the working directory after the launcher exits.
+            drop(tree);
             read.exited.store(true, SeqCst);
             read.exit.notify_waiters();
         });
@@ -452,15 +453,18 @@ impl Connection {
             .context("Codex did not open an MCP thread")?
             .into();
         let connection = Arc::new(connection);
-        let mut workers = WORKERS.lock().unwrap();
-        let resource = workers.entry(connection.resource.clone()).or_default();
-        if resource.epoch != epoch || resource.blocked > 0 {
-            connection.stop();
-            bail!("Figma signed out while this connection was starting");
+        {
+            let mut workers = WORKERS.lock().unwrap();
+            let resource = workers.entry(connection.resource.clone()).or_default();
+            if resource.epoch == epoch && resource.blocked == 0 {
+                resource.workers.retain(|w| w.strong_count() > 0);
+                resource.workers.push(Arc::downgrade(&connection));
+                return Ok(connection);
+            }
         }
-        resource.workers.retain(|w| w.strong_count() > 0);
-        resource.workers.push(Arc::downgrade(&connection));
-        Ok(connection)
+        connection.stop();
+        connection.stopped().await;
+        bail!("Figma signed out while this connection was starting")
     }
 
     pub fn stop(&self) {
