@@ -734,6 +734,21 @@ fn setup_tools(windows: bool) -> Vec<(&'static str, &'static str, &'static str)>
     tools
 }
 
+// Match the standalone CLI's launchd domain and app ownership checks before installing.
+const MAC_SETUP_CHECK: &str = r#"
+if [ "$(uname -s)" = Darwin ]; then
+    if [ -e "$HOME/Library/LaunchAgents/com.yogesh.carbon.server.plist" ] ||
+       [ -e /Applications/Carbon.app ] || [ -e "$HOME/Applications/Carbon.app" ]; then
+        echo "Open Carbon on the remote Mac. The app manages its server."
+        exit 1
+    fi
+    if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+        echo "Log in to the desktop on the remote Mac with this account, then try again."
+        exit 1
+    fi
+fi
+"#;
+
 /// Looks at a server with no Carbon on it: which tools it has, its package
 /// manager, and whether this login can install git.
 pub async fn survey(target: &Target) -> Result<Survey, Failure> {
@@ -742,9 +757,9 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
     let bins: Vec<_> = tools.iter().map(|t| t.2).collect();
     let managers: Vec<_> = carbon_proto::GIT_INSTALLS.iter().map(|g| g.0).collect();
     let script = if windows {
-        format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; Write-Output 'os Windows_NT'; foreach ($b in @({})) {{ if (Get-Command $b -ErrorAction SilentlyContinue) {{ Write-Output (\"found \" + $b) }} }}; if (Get-Command winget -ErrorAction SilentlyContinue) {{ Write-Output 'pm winget' }}", bins.iter().map(|bin| format!("'{bin}'")).collect::<Vec<_>>().join(","))
+        format!("{WINDOWS_PATH}Write-Output 'CARBON-SSH hello'; Write-Output 'os Windows_NT'; foreach ($b in @({})) {{ if (Get-Command $b -ErrorAction SilentlyContinue) {{ Write-Output (\"found \" + $b) }} }}; if (Get-Command winget -ErrorAction SilentlyContinue) {{ Write-Output 'pm winget' }}; exit 0", bins.iter().map(|bin| format!("'{bin}'")).collect::<Vec<_>>().join(","))
     } else { format!(
-        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; echo \"os $(uname -s)\"; \
+        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; {MAC_SETUP_CHECK} echo \"os $(uname -s)\"; \
          for b in {}; do command -v $b >/dev/null 2>&1 && echo \"found $b\"; done; \
          for m in {}; do command -v $m >/dev/null 2>&1 && {{ echo \"pm $m\"; break; }}; done; \
          {{ [ \"$(id -u)\" = 0 ] || sudo -n true 2>/dev/null; }} && echo admin; true",
@@ -752,7 +767,11 @@ pub async fn survey(target: &Target) -> Result<Survey, Failure> {
         managers.join(" "),
     ) };
     let mut said = Vec::new();
-    run_remote(target, &script, windows, Stdio::null(), Duration::from_secs(30), |line| said.push(line.to_string())).await?;
+    let ok = run_remote(target, &script, windows, Stdio::null(), Duration::from_secs(30), |line| said.push(line.to_string())).await?;
+    if !ok {
+        let message = said.pop().unwrap_or_else(|| format!("Could not check installed tools on {}.", target.host()));
+        return Err(Failure::new(message, None, false));
+    }
     let has = |what: &str| said.iter().any(|l| l == what);
     let found = |bin: &str| has(&format!("found {bin}"));
     let os = said.iter().find_map(|l| l.strip_prefix("os ")).unwrap_or_default().to_string();
@@ -807,7 +826,7 @@ if (!$carbon) {{ Write-Output 'Could not find carbon.exe after setup.'; exit 1 }
 exit $LASTEXITCODE
 "#)
     } else { format!(
-        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; exec 2>&1; \
+        "PATH=\"{AGENT_DIRS}:$PATH\"; echo CARBON-SSH hello; exec 2>&1; {MAC_SETUP_CHECK} \
          s=$(curl -fsSL {INSTALLER} 2>/dev/null || wget -qO- {INSTALLER} 2>/dev/null) \
          || {{ echo Could not download {INSTALLER}; exit 1; }}; \
          CARBON_UPDATING=1 sh -c \"$s\" && \"$HOME/.local/bin/carbon\" setup{install}"
@@ -1038,6 +1057,36 @@ mod tests {
     fn script_survives_the_outer_quotes() {
         assert!(!SCRIPT.contains('\''));
         assert!(!SCRIPT.contains('\\'));
+        assert!(!MAC_SETUP_CHECK.contains(['\'', '\\']));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn standalone_mac_setup_requires_a_desktop_login_and_no_app() {
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&home).unwrap();
+        let check = MAC_SETUP_CHECK.replace(" /Applications/Carbon.app ", " \"$HOME/system/Applications/Carbon.app\" ");
+        let script = format!(r#"
+            uname() {{ echo "$TEST_OS"; }}
+            launchctl() {{ test "$LOGGED_IN" = yes; }}
+            {check}
+            echo ready
+        "#);
+        let run = |os: &str, login: &str| {
+            std::process::Command::new("/bin/sh").args(["-c", &script])
+                .env("HOME", &home).env("TEST_OS", os).env("LOGGED_IN", login)
+                .output().unwrap()
+        };
+        assert!(run("Linux", "no").status.success());
+        assert!(run("Darwin", "yes").status.success());
+        let logged_out = run("Darwin", "no");
+        assert!(!logged_out.status.success());
+        assert!(String::from_utf8_lossy(&logged_out.stdout).contains("Log in"));
+        std::fs::create_dir_all(home.join("Applications/Carbon.app")).unwrap();
+        let owned = run("Darwin", "yes");
+        std::fs::remove_dir_all(&home).unwrap();
+        assert!(!owned.status.success());
+        assert!(String::from_utf8_lossy(&owned.stdout).contains("app manages"));
     }
 
     #[tokio::test]
