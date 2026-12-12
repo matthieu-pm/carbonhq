@@ -3,8 +3,7 @@ import ProjectDestination from "@/components/projects/ProjectDestination";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import type { StudioControls } from "./WakeButton";
-import { demoMachines, destinationKey, machines, type DemoProject, type Destination, type Machine } from "./data";
+import { type StudioControls, demoMachines, destinationKey, machines, type DemoProject, type Destination, type Machine } from "./data";
 
 const machineNames = Object.keys(machines) as Machine[];
 

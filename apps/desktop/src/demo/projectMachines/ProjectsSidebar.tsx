@@ -20,8 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { relativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { StudioControls } from "./WakeButton";
-import { demoMachines, sessionItem, type Chat, type DemoProject, type Destination } from "./data";
+import { type StudioControls, demoMachines, sessionItem, type Chat, type DemoProject, type Destination } from "./data";
 
 type Props = StudioControls & {
   items: DemoProject[];

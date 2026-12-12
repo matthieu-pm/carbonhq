@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { basename } from "@/lib/format";
 import { projectAppearance, projectMark, type ProjectAppearance, type ProjectMark } from "@/lib/projectAppearance";
 import { projectFolders, shortFolder } from "@/lib/projectFolders";
+import { serverName } from "@/lib/servers";
 import { LOCAL, qualify, serverOfPath, splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import { machinesOf, relativeFolder, resolveFolder, type MachineProject } from "@/lib/projectMachines";
@@ -144,7 +145,9 @@ export default function EditProjectDialog({
               <div key={folder} className={cn(row, "group/folder")} title={splitPath(folder).path}>
                 <Folder className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                 <span className="min-w-0 flex-1 truncate text-ui">
-                  {shared && folder !== project.path ? relativeFolder(project.path, folder) : basename(splitPath(folder).path)}
+                  {serverOfPath(folder) !== server
+                    ? <span className="text-destructive">{serverName(serverOfPath(folder))} · {splitPath(folder).path}</span>
+                    : shared && folder !== project.path ? relativeFolder(project.path, folder) : basename(splitPath(folder).path)}
                   {!shared && <span className="ml-2 text-muted-foreground/60">{shortFolder(splitPath(folder).path)}</span>}
                 </span>
                 {i === 0 ? (

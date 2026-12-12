@@ -288,7 +288,8 @@ import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 import { draftRuns } from "@/lib/sessionGroups";
 import { groupFor, preferredPath } from "@/lib/projectMachines";
-import { projectNameOf, projectOf } from "@/lib/projectFolders";
+import { newTaskProject } from "@/lib/newTaskProject";
+import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
 /// settings page is drawn, before paint.
@@ -2537,8 +2538,8 @@ function App() {
   const handleNewSession = (path?: string) => {
     cancelPendingIssueConversation(newTaskId);
     resetSession();
-    const group = projectOf(sidebarProjects, path ?? selectedSession?.projectPath ?? projectPath ?? "");
-    if (group) handleSelectProject(preferredPath(group));
+    const next = newTaskProject(sidebarProjects, projectPath, selectedSession?.projectPath, path);
+    if (next !== projectPath || path) handleSelectProject(next);
     showNewTaskComposer();
   };
 

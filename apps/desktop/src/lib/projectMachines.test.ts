@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Draft } from "@/hooks/useDrafts";
 import type { Project, SessionIndexItem } from "@/types/events";
 import { projectFolders, projectOf } from "./projectFolders";
-import { groupProjects, machinesOf, preferredPath, projectFoldersOn, relativeFolder, resolveFolder, sharedProject } from "./projectMachines";
+import { groupProjects, machinesOf, preferredPath, projectFoldersOn, relativeFolder, resolveFolder, rootsAfterSave, sharedProject } from "./projectMachines";
 import { linkProjectMachine, saveProjectMachines } from "./saveProjectMachines";
 import { draftRuns, sessionGroups } from "./sessionGroups";
 import { serverConnected } from "./servers";
@@ -128,4 +128,31 @@ it("keeps the same project key when a remote-only project reconnects in a differ
   const [after] = groupProjects([studio, box], [studio.path]);
   expect(after).toEqual(before);
   expect(preferredPath(after)).toBe(studio.path);
+});
+
+it("does not apply an edit to a machine that joined after the editor opened", async () => {
+  await expect(saveProjectMachines(group, edit, mac)).rejects.toThrow("Reopen");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("keeps unmappable folders visible and lets the user explicitly remove them", async () => {
+  const local = { ...mac, path: "/app", folders: [] };
+  const remote = { ...box, folders: [onBox("/docs")] };
+  const [combined] = groupProjects([local, remote]);
+  const shown = sharedProject(combined);
+  expect(shown.folders).toEqual(remote.folders);
+  await expect(saveProjectMachines(combined, { ...edit, folders: projectFolders(shown) })).rejects.toThrow("Remove");
+  expect(invoke).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValueOnce([local]).mockResolvedValueOnce([{ ...remote, folders: [] }]);
+  await expect(saveProjectMachines(combined, { ...edit, folders: [local.path] })).resolves.toHaveLength(2);
+});
+
+it("keeps differently named checkouts paired after promoting a sibling to primary", async () => {
+  const local = { ...mac, path: "/Users/me/code/docs", folders: [mac.path] };
+  const remote = { ...box, path: onBox("/srv/docs"), folders: [box.path] };
+  vi.mocked(invoke).mockResolvedValueOnce([local]).mockResolvedValueOnce([remote]);
+  const saved = await saveProjectMachines(group, { ...edit, folders: [local.path, mac.path] });
+  const [reopened] = groupProjects([local, remote], [], rootsAfterSave({}, saved));
+  expect(sharedProject(reopened).folders).toEqual([mac.path]);
+  expect(projectFoldersOn(reopened, machinesOf(reopened)[1], [local.path, mac.path])).toEqual([remote.path, box.path]);
 });

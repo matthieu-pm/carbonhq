@@ -1,7 +1,11 @@
 import { Laptop, Monitor, Server } from "lucide-react";
-import type { StudioControls } from "./WakeButton";
 import type { ProjectMark } from "@/lib/sessionGroups";
 import type { Project, SessionIndexItem } from "@/types/events";
+
+export type StudioControls = {
+  studio: "asleep" | "waking" | "online";
+  wake: () => void;
+};
 
 export const machines = {
   "This Mac": Laptop,
@@ -93,13 +97,16 @@ export function destinationKey({ project, location }: Destination) {
   return JSON.stringify([project, location.machine]);
 }
 
-export function demoMachines(project: DemoProject, { studio, wake }: StudioControls) {
-  return project.locations.map((location) => {
-    const sleeping = location.machine === "Studio" && studio !== "online";
-    return {
-      path: destinationKey({ project: project.name, location }), label: location.path,
-      name: location.machine, icon: machines[location.machine],
-      disabled: sleeping, wake: sleeping ? wake : undefined, waking: studio === "waking",
-    };
-  });
+export function demoMachine(destination: Destination, { studio, wake }: StudioControls) {
+  const { location } = destination;
+  const sleeping = location.machine === "Studio" && studio !== "online";
+  return {
+    path: destinationKey(destination), label: location.path,
+    name: location.machine, icon: machines[location.machine],
+    disabled: sleeping, wake: sleeping ? wake : undefined, waking: studio === "waking",
+  };
+}
+
+export function demoMachines(project: DemoProject, controls: StudioControls) {
+  return project.locations.map((location) => demoMachine({ project: project.name, location }, controls));
 }

@@ -1,18 +1,20 @@
 import { useRef, useState } from "react";
 import { LockKeyhole } from "lucide-react";
 
+import CarbonIcon from "@/components/CarbonIcon";
 import ChatInput from "@/components/ChatInput";
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import BranchSelector from "@/components/composer/BranchSelector";
 import WorktreeToggle from "@/components/composer/WorktreeToggle";
-import WakeButton, { type StudioControls } from "./WakeButton";
+import DemoThemeBar from "@/demo/ThemeBar";
+import { MachineAction } from "@/components/projects/Machine";
 import ProjectsSidebar from "./ProjectsSidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { attachmentKey, restoreAttachments } from "@/hooks/useAttachments";
 import { cn } from "@/lib/utils";
 import type { ApprovalPolicy, Effort, Model } from "@/types/events";
 import DestinationPicker from "./DestinationPicker";
-import { chats, lastUsed, project, projects, type Chat, type DemoProject, type Destination } from "./data";
+import { chats, demoMachine, type StudioControls, lastUsed, project, projects, type Chat, type DemoProject, type Destination } from "./data";
 
 const models: Model[] = ["Fable 5.2", "Opus 5.5"].map((label) => ({
   id: label, label, arg: label, provider: "anthropic", efforts: ["low", "medium", "high"],
@@ -104,7 +106,8 @@ export default function ProjectMachinesDemo() {
 
   return (
     <TooltipProvider>
-      <div className="grid h-dvh grid-rows-[30%_1fr] bg-white text-foreground sm:flex">
+      <DemoThemeBar />
+      <div className="grid h-dvh grid-rows-[30%_1fr] bg-background text-foreground sm:flex">
         <ProjectsSidebar studio={studio} wake={wake} items={items} recent={recent} session={session} current={name} expanded={expanded}
           onNew={newTask} onOpen={openChat} destination={destination} onResume={() => pick(destination)}
           onSettle={(project) => setRecent(recent.map((c) => c.project === project ? { ...c, activity: undefined, settled: true } : c))}
@@ -136,7 +139,7 @@ export default function ProjectMachinesDemo() {
             {sleeping && !picker && (
               <div className="mx-5 mb-3 flex items-center gap-3 text-ui" role="status">
                 Studio is asleep
-                <WakeButton studio={studio} wake={wake} />
+                <MachineAction machine={demoMachine({ project: name, location }, { studio, wake })} />
               </div>
             )}
             <input ref={files} hidden type="file" multiple onChange={(event) => {
@@ -147,6 +150,9 @@ export default function ProjectMachinesDemo() {
               event.target.value = "";
             }} />
             <ChatInput key={session ?? "new"} isNewTask={!chat} sessionId={session} cwd={location.path}
+              heading={<h1 className="mb-3 flex items-center gap-1 text-2xl font-semibold">
+                <CarbonIcon className="size-6" />Carbon
+              </h1>}
               held={sleeping ? "Wake Studio to send" : null}
               activity={{ open: activity, toggle: () => setActivity(!activity) }}
               onSend={(message, attachments) => send([message, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"))}

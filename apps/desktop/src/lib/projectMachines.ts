@@ -3,8 +3,9 @@ import { projectFolders } from "@/lib/projectFolders";
 import { displayPath, LOCAL, qualify, serverOfPath } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
-export type MachineProject = Project & {
-  machines?: Project[];
+type Checkout = Project & { folderRoot?: string };
+export type MachineProject = Checkout & {
+  machines?: Checkout[];
   lookupFolders?: string[];
   preferredPath?: string;
 };
@@ -21,9 +22,30 @@ export function groupFor(projects: MachineProject[], path: string | null) {
   return projects.find((project) => machinesOf(project).some((p) => p.path === path));
 }
 
+export function lastSelected(list: Project[]): Project | null {
+  return list.reduce<Project | null>(
+    (best, p) => (!best || p.lastSelected > best.lastSelected ? p : best),
+    null,
+  );
+}
+
+// Preserve the base of relative paths when a sibling becomes primary. Otherwise
+// differently named checkouts appear as two new siblings on the next edit.
+export function rootsAfterSave(roots: Record<string, string>, saved: { member: Checkout; path: string }[]) {
+  const next = { ...roots };
+  for (const { member, path } of saved) {
+    delete next[member.path];
+    const root = member.folderRoot ?? member.path;
+    if (path !== root) next[path] = root;
+  }
+  return next;
+}
+
 // The grouped record is for navigation only. Its lookup roots span servers and
 // must never be sent as one project's source folders.
-export function groupProjects(projects: Project[], recent: string[] = []): MachineProject[] {
+export function groupProjects(
+  projects: Project[], recent: string[] = [], roots: Record<string, string> = {},
+): MachineProject[] {
   const groups = new Map<string, Project[]>();
   for (const p of projects) {
     const key = JSON.stringify([p.space, p.name]);
@@ -45,6 +67,9 @@ export function groupProjects(projects: Project[], recent: string[] = []): Machi
       const first = serverOfPath(a.path);
       const second = serverOfPath(b.path);
       return first === LOCAL ? -1 : second === LOCAL ? 1 : first.localeCompare(second);
+    }).map((member) => {
+      const root = roots[member.path];
+      return root && member.folders?.includes(root) ? { ...member, folderRoot: root } : member;
     });
     const primary = machines[0];
     const preferred = machines.reduce((a, b) => {
@@ -87,21 +112,30 @@ export function resolveFolder(root: string, relative: string) {
 }
 
 /// Translate one edit against the original roots, including a change of primary.
-export function projectFoldersOn(source: Project, target: Project, folders: string[]) {
+export function projectFoldersOn(source: MachineProject, target: Checkout, folders: string[]) {
+  if (source.path === target.path && !source.machines) return folders;
+  const foreign = folders.find((path) => serverOfPath(path) !== serverOfPath(source.path));
+  if (foreign) throw Error(`Remove or replace ${displayPath(foreign)}. Its relative path cannot be shared across machines.`);
   if (source.path === target.path) return folders;
-  return folders.map((path) => resolveFolder(target.path, relativeFolder(source.path, path)));
+  const [from, to] = source.folderRoot && target.folderRoot
+    ? [source.folderRoot, target.folderRoot]
+    : [source.path, target.path];
+  return folders.map((path) => resolveFolder(to, relativeFolder(from, path)));
 }
 
-export function sharedProject(project: MachineProject, strict = false): MachineProject {
+export function sharedProject(project: MachineProject): MachineProject {
   if (!project.machines) return project;
   const [first, ...others] = project.machines;
   const folders = new Set(first.folders ?? []);
   for (const other of others) {
     for (const path of other.folders ?? []) {
       try {
-        folders.add(resolveFolder(first.path, relativeFolder(other.path, path)));
-      } catch (error) {
-        if (strict) throw error;
+        const [mapped] = projectFoldersOn(other, first, [path]);
+        const [original] = projectFoldersOn(first, other, [mapped]);
+        folders.add(original === path && mapped !== first.path ? mapped : path);
+      } catch {
+        // Keep a foreign path visible so the editor can remove it explicitly.
+        folders.add(path);
       }
     }
   }

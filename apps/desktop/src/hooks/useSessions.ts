@@ -1,4 +1,4 @@
-import { groupProjects, groupFor, preferredPath } from "@/lib/projectMachines";
+import { groupProjects, groupFor, lastSelected, preferredPath, rootsAfterSave } from "@/lib/projectMachines";
 import { saveProjectMachines } from "@/lib/saveProjectMachines";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, qualify, serverOfPath, serverOfSession, type ServerId } from "@/lib/transport";
@@ -9,7 +9,7 @@ import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { appendStreamingText, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
-import { readDraft } from "@/hooks/useDraft";
+import { hasPendingTask } from "@/lib/newTaskProject";
 import { useComposerPrefs, type EffortByModel } from "@/hooks/useComposerPrefs";
 import { forgetDocs } from "@/hooks/useDocs";
 import { forgetIssues } from "@/hooks/useIssues";
@@ -235,16 +235,6 @@ export type PaneState = {
   apiRetry?: ApiRetryState | null;
 };
 
-/// The project picked most recently, which is what launch reopens. The list is
-/// in the reader's own order, so that is the newest stamp, not the front.
-/// RFC 3339 compares as a string.
-function lastSelected(list: Project[]): Project | null {
-  return list.reduce<Project | null>(
-    (best, p) => (!best || p.lastSelected > best.lastSelected ? p : best),
-    null,
-  );
-}
-
 // Two events with nothing between them, so whichever came last says whether a
 // compaction is still running. Gated on `busy` for the same reason as the task
 // set: a `started` with no `completed` after it is the shape a killed session
@@ -368,7 +358,9 @@ export function useSessions() {
     const [projectOrder, setProjectOrder] = useLocalStorage<string[]>(PROJECT_ORDER_KEY, []);
     const orderedProjects = useMemo(() => orderProjects(projects, projectOrder), [projects, projectOrder]);
     const [recentMachines, setRecentMachines] = useLocalStorage<string[]>("ade.recentProjectMachines", []);
-    const machineProjects = useMemo(() => groupProjects(orderedProjects, recentMachines), [orderedProjects, recentMachines]);
+    const [folderRoots, setFolderRoots] = useLocalStorage<Record<string, string>>("ade.projectFolderRoots", {});
+    const machineProjects = useMemo(() => groupProjects(orderedProjects, recentMachines, folderRoots),
+      [orderedProjects, recentMachines, folderRoots]);
     const pickedProject = useRef(false);
     const [projectPath, setProjectPath] = useState<string | null>(null);
     // Derived from the selected project, not a preference — refetched on switch
@@ -613,6 +605,11 @@ const handleRemoveProject = async (path: string) => {
     const left = await invoke<Project[]>("remove_project", { path });
     setProjects((prev) => mergeFrom(prev, serverOfPath(path), left, pathOfProject));
     setRecentMachines((paths) => paths.filter((p) => p !== path));
+    setFolderRoots((roots) => {
+      const next = { ...roots };
+      delete next[path];
+      return next;
+    });
     if (projectPath === path) {
       const remaining = groupFor(machineProjects, path)?.machines?.filter((p) => p.path !== path);
       const next = remaining?.length ? groupProjects(remaining, recentMachines)[0] : lastSelected(left);
@@ -629,10 +626,11 @@ const handleRemoveProject = async (path: string) => {
 const updateProject = async (
   path: string,
   edit: ProjectEdit,
+  opened: Project,
 ) => {
   const project = machineProjects.find((p) => p.path === path);
   if (!project) throw Error("This project is no longer attached.");
-  const saved = await saveProjectMachines(project, edit).catch((error) => {
+  const saved = await saveProjectMachines(project, edit, opened).catch((error) => {
     for (const member of project.machines ?? [project]) readServer(serverOfPath(member.path));
     throw error;
   });
@@ -641,6 +639,7 @@ const updateProject = async (
   setProjects((prev) => saved.reduce((list, s) => mergeFrom(list, s.server, s.list, pathOfProject), prev));
   setProjectOrder((order) => order.map(moved));
   setRecentMachines((paths) => paths.map(moved));
+  setFolderRoots((roots) => rootsAfterSave(roots, saved));
   if (projectPath && moved(projectPath) !== projectPath) handleSelectProject(moved(projectPath));
 };
 
@@ -2190,7 +2189,7 @@ useEffect(() => {
   invoke<Project[]>("list_projects")
     .then((list) => {
       setProjects((prev) => mergeFrom(prev, LOCAL, list, pathOfProject));
-      if (!pickedProject.current && !readDraft(null)) setProjectPath(lastSelected(list)?.path ?? null);
+      if (!pickedProject.current && !hasPendingTask(projectPath)) setProjectPath((path) => path ?? lastSelected(list)?.path ?? null);
     })
     // Without this a failed read leaves the picker silently empty, and the
     // reason only reaches the console.
@@ -2264,7 +2263,7 @@ useEffect(() => {
 // A remote list can arrive after the local launch pick. Never retarget a
 // composer that the reader has already set, including a restored draft.
 useEffect(() => {
-  if (pickedProject.current || readDraft(null)) return;
+  if (pickedProject.current || hasPendingTask(projectPath)) return;
   const group = projectPath ? groupFor(machineProjects, projectPath) : lastSelected(machineProjects);
   if (group && preferredPath(group) !== projectPath) setProjectPath(preferredPath(group));
 }, [machineProjects, projectPath]);

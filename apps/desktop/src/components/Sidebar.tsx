@@ -188,7 +188,7 @@ type SidebarProps = {
   /// project, from the project row's pencil.
   onNewSessionInProject: (projectPath: string) => void;
   /// The Edit project dialog's save. Throws, so the dialog can say why.
-  onUpdateProject: (path: string, edit: ProjectEdit) => Promise<void>;
+  onUpdateProject: (path: string, edit: ProjectEdit, opened: Project) => Promise<void>;
   onMoveProject: (path: string, target: string) => Promise<void> | void;
   onSetProjectPinned: (path: string, pinned: boolean) => void;
   onRemoveProject: (path: string) => void;
@@ -827,7 +827,7 @@ export default function Sidebar({
       <EditProjectDialog
         project={editing}
         onOpenChange={(open) => !open && setEditing(null)}
-        onSave={onUpdateProject}
+        onSave={(path, edit) => onUpdateProject(path, edit, editing!)}
         onRemove={() => editing && remove(editing)}
       />
     </aside>

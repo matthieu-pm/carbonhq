@@ -1,5 +1,4 @@
 import { createRoot } from "react-dom/client";
-import { setMode, setTheme } from "@/hooks/useTheme";
 import { writeDraft } from "@/hooks/useDraft";
 import ProjectMachinesDemo from "./projectMachines/ProjectMachinesDemo";
 import "../App.css";
@@ -16,15 +15,6 @@ Object.assign(window, {
     },
   },
 });
-
-// CrewAvatar initializes the shared theme store. Keep the demo light without changing other pages.
-const savedTheme = ["ade.theme", "ade.mode"].map((key) => [key, localStorage.getItem(key)] as const);
-setTheme("default");
-setMode("light");
-for (const [key, value] of savedTheme) {
-  if (value === null) localStorage.removeItem(key);
-  else localStorage.setItem(key, value);
-}
 
 writeDraft(null, "Run the desktop tests and summarize any failures.");
 const root = document.getElementById("root");
