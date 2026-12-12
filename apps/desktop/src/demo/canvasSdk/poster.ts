@@ -1,6 +1,6 @@
 import { newLayer, type Layer, type LayerKind } from "@/components/canvases/document";
 import { normalizePath, resizePath } from "@/components/canvases/vectorPath";
-import { ORB_PATH } from "@/components/CarbonIcon";
+import { ORB_PATH } from "@/lib/orbDots";
 
 /**
  * The AI-adoption waffle poster, after Damian Player's Feb 2026 one, restated for Dec 2026

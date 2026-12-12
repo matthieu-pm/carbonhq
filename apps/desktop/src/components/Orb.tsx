@@ -12,7 +12,7 @@ export type MarkState =
   | "compacting"
   | "waiting";
 
-/// The activity mark: Carbon's orb logo, its pixels moving per state (CBN-222),
+/// The activity mark: Carbon's orb logo, its dots moving per state (CBN-222),
 /// in the page's ink and on a layer of its own. Before it, AICSS's lattice orb
 /// (CBN-173), kept beside it in demo/activity-mark.html.
 ///
