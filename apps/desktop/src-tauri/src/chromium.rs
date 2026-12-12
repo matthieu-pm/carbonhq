@@ -100,22 +100,24 @@ fn set(app: &AppHandle, status: ChromiumStatus) {
     let _ = app.emit("chromium_status", status);
 }
 
-/// `~/.carbon/cef/` (`cef-dev/` under `tauri dev`), one version directory at a time.
-fn cef_dir() -> PathBuf {
-    // Split like the profile root: the sweep deletes every version but its
-    // own, so a dev build on a newer CEF would take the release app's
-    // framework out from under its running helpers.
-    let dir = if tauri::is_dev() { ".carbon/cef-dev" } else { ".carbon/cef" };
-    std::env::home_dir().unwrap_or_default().join(dir)
+/// A running app still needs its framework on disk when it spawns a new helper.
+/// Stock CEF sweeps all of ~/.carbon/cef, so keep these downloads outside it.
+fn cache_dir(home: &Path, dev_home: Option<&Path>, arch: &str) -> PathBuf {
+    let root = match dev_home {
+        Some(dir) => dir.join("cef-dev"),
+        None => home.join(".carbon/cef-h264"),
+    };
+    root.join(arch)
 }
 
-/// The stock framework already on disk has the same version but lacks H.264.
-fn cache_key() -> String {
-    format!("{VERSION}-h264-{}", std::env::consts::ARCH)
+fn cef_dir() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let dev_home = crate::store::home_override().filter(|_| tauri::is_dev());
+    cache_dir(&home, dev_home.as_deref(), std::env::consts::ARCH)
 }
 
 fn version_dir() -> PathBuf {
-    cef_dir().join(cache_key())
+    cef_dir().join(VERSION)
 }
 
 /// The downloaded framework, if its library is there. The directory only
@@ -197,7 +199,7 @@ async fn run(app: AppHandle) {
 async fn download(app: &AppHandle) -> Result<()> {
     let tarball = tarball().context("no Chromium build for this architecture")?;
     let dir = cef_dir();
-    fs::create_dir_all(&dir).await.context("could not create ~/.carbon/cef")?;
+    fs::create_dir_all(&dir).await.context("could not create the Chromium cache")?;
     let part = dir.join(format!("{}.part", tarball.name()));
 
     let total = tarball.size;
@@ -218,7 +220,7 @@ async fn download(app: &AppHandle) -> Result<()> {
     }
 
     set(app, ChromiumStatus::Extracting);
-    let stage = dir.join(format!("{}.part", cache_key()));
+    let stage = dir.join(format!("{VERSION}.part"));
     let _ = fs::remove_dir_all(&stage).await;
     fs::create_dir_all(&stage).await?;
     // bsdtar, which every Mac has, reads bzip2 itself. Only the framework is
@@ -252,11 +254,10 @@ async fn download(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-/// Everything in `~/.carbon/cef` but the current version: older frameworks,
-/// stale `.part`s from a killed run.
+/// Clear older versions and partial downloads for this architecture only.
 async fn sweep(dir: &Path) {
     let Ok(mut entries) = fs::read_dir(dir).await else { return };
-    let keep = dir.join(cache_key());
+    let keep = dir.join(VERSION);
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
         if path == keep {
@@ -366,22 +367,33 @@ mod tests {
     #[test]
     fn version_is_the_crate_build_prefix() {
         assert!(BUILD.starts_with(VERSION));
-        // Tests run as a dev build, so this also pins the split from the
-        // release app's `.carbon/cef`.
-        assert!(version_dir().ends_with(Path::new(".carbon/cef-dev").join(cache_key())));
+    }
+
+    #[test]
+    fn dev_worktrees_do_not_share_downloads() {
+        let home = Path::new("/home");
+        let dev = |name: &str| cache_dir(home, Some(&home.join(name)), "aarch64");
+        assert_ne!(dev("first"), dev("second"));
+        assert_ne!(dev("first"), cache_dir(home, None, "aarch64"));
     }
 
     #[tokio::test]
-    async fn upgrade_replaces_stock_cef_at_the_same_version() {
-        let dir = std::env::temp_dir().join(format!("carbon-cef-{}", uuid::Uuid::new_v4()));
-        let stock = dir.join(VERSION);
-        let codecs = dir.join(cache_key());
-        fs::create_dir_all(&stock).await.unwrap();
-        fs::create_dir(&codecs).await.unwrap();
+    async fn upgrade_preserves_stock_and_other_architecture_helpers() {
+        let home = std::env::temp_dir().join(format!("carbon-cef-{}", uuid::Uuid::new_v4()));
+        let dir = cache_dir(&home, None, "aarch64");
+        let stock = home.join(".carbon/cef").join(VERSION);
+        let intel = cache_dir(&home, None, "x86_64").join(VERSION);
+        let current = dir.join(VERSION);
+        let stale = dir.join("old.part");
+        assert_ne!(intel, current);
+        assert!(!current.starts_with(home.join(".carbon/cef")));
+        for path in [&stock, &intel, &current, &stale] {
+            fs::create_dir_all(path).await.unwrap();
+        }
         sweep(&dir).await;
-        assert!(!stock.exists());
-        assert!(codecs.is_dir());
-        fs::remove_dir_all(dir).await.unwrap();
+        assert!(stock.is_dir() && intel.is_dir() && current.is_dir());
+        assert!(!stale.exists());
+        fs::remove_dir_all(home).await.unwrap();
     }
 
     #[test]
