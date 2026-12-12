@@ -1,12 +1,26 @@
 $ErrorActionPreference = 'Stop'
 Write-Output 'CARBON-SSH hello'
-if (-not (Get-Command carbon.exe -ErrorAction SilentlyContinue)) { Write-Output 'CARBON-SSH missing'; exit 0 }
+$cli = Get-Command carbon.exe -CommandType Application -ErrorAction SilentlyContinue
+if (!$cli) { Write-Output 'CARBON-SSH missing'; exit 0 }
 Write-Output 'CARBON-SSH starting'
-$ErrorActionPreference = 'Continue'
-$started = & carbon.exe service start 2>&1
-$code = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-if ($code -ne 0) { Write-Output 'CARBON-SSH failed'; Write-Output $started; exit 0 }
+# Keep SSH stdin open for the tunnel, but give setup and its PowerShell child EOF.
+$start = [Diagnostics.ProcessStartInfo]::new($cli.Source, 'service start')
+$start.UseShellExecute = $false
+$start.RedirectStandardInput = $true
+$start.RedirectStandardOutput = $true
+$start.RedirectStandardError = $true
+$proc = [Diagnostics.Process]::Start($start)
+try {
+    $proc.StandardInput.Close()
+    $out = $proc.StandardOutput.ReadToEndAsync()
+    $err = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) {
+        Write-Output 'CARBON-SSH failed'
+        Write-Output ($err.Result + $out.Result)
+        exit 0
+    }
+} finally { $proc.Dispose() }
 $homeDir = if ($env:CARBON_HOME) { $env:CARBON_HOME } else { Join-Path $env:USERPROFILE '.carbon' }
 $receipt = Join-Path $homeDir 'serve-port'
 $token = Join-Path $homeDir 'serve-token'

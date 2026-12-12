@@ -29,6 +29,7 @@ on:
       - "apps/desktop/src-tauri/src/mcp_servers.rs"
       - "apps/desktop/src-tauri/src/session.rs"
       - "apps/desktop/src-tauri/src/ssh.rs"
+      - "apps/desktop/src-tauri/src/ssh/*.ps1"
   pull_request:
     paths:
       - ".github/workflows/windows-core.yml"

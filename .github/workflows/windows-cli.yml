@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/windows-cli.yml"
       - "apps/web/public/install.ps1"
+      - "apps/desktop/src-tauri/src/ssh/connect-windows.ps1"
       - "apps/cli/scripts/windows-*.ps1"
       - "apps/cli/src/**"
       - "apps/cli/skill/SKILL.md"
@@ -15,6 +16,7 @@ on:
     paths:
       - ".github/workflows/windows-cli.yml"
       - "apps/web/public/install.ps1"
+      - "apps/desktop/src-tauri/src/ssh/connect-windows.ps1"
       - "apps/cli/**"
       - "crates/carbon-proto/**"
       - "apps/desktop/src-tauri/src/bin/carbon_serve.rs"

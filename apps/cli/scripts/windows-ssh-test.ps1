@@ -62,7 +62,16 @@ try {
     $login.StandardInput.WriteLine('start')
     foreach ($prefix in 'hello','starting','port ','token ') {
         $line = $login.StandardOutput.ReadLineAsync()
-        if (!$line.Wait(30000) -or !$line.Result -or !$line.Result.StartsWith("CARBON-SSH $prefix")) {
+        if (!$line.Wait(30000)) {
+            Get-Process -Name 'carbon','carbon-serve','CarbonDesktop','powershell' -ErrorAction SilentlyContinue |
+                Select-Object Name,Id,StartTime | Out-Host
+            throw "Timed out waiting for $prefix (receipt exists: $(Test-Path $Receipt))"
+        }
+        if ($line.Result -eq 'CARBON-SSH failed') {
+            if ($login.WaitForExit(3000)) { Write-Host $login.StandardOutput.ReadToEnd() }
+            throw 'The Windows SSH launcher reported a startup error'
+        }
+        if (!$line.Result -or !$line.Result.StartsWith("CARBON-SSH $prefix")) {
             throw "SSH setup failed at $prefix"
         }
     }
