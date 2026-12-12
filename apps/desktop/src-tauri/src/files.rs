@@ -271,6 +271,10 @@ pub async fn list_dir(cwd: String, dir: String) -> Result<Vec<DirEntry>, String>
         .await
         .map_err(|e| e.to_string())?;
 
+    // Tree keys must match the picker's relative paths, including for native callers.
+    #[cfg(windows)]
+    let dir = dir.replace('\\', "/");
+    let dir = dir.trim_end_matches('/');
     let mut entries = Vec::new();
     while let Some(entry) = reader.next_entry().await.map_err(|e| e.to_string())? {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -608,6 +612,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("carbon-files-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[tokio::test]
+    async fn nested_tree_entries_match_the_search_index() {
+        let cwd = repo();
+        let native = Path::new("src").join("lib");
+        let entries = list_dir(cwd.clone(), native.to_string_lossy().into_owned()).await.unwrap();
+        let entry = entries.iter().find(|row| row.name == "slash.ts").unwrap();
+        let hits = search(&cwd, "src/lib/slash.ts", 5).unwrap();
+        assert_eq!(entry.path, "src/lib/slash.ts");
+        assert!(hits.iter().any(|hit| hit.path == entry.path && hit.dir == "src/lib"));
     }
 
     /// Directories first, then case-insensitively by name — the order is the

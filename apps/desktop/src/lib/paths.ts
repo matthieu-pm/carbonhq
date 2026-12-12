@@ -46,7 +46,7 @@ export function relativePath(path: string, folder: string): string | null {
   const actual = normalize(child.path), base = normalize(parent.path).replace(/\/+$/, "");
   const compare = (value: string) => windows ? value.toLowerCase() : value;
   if (compare(actual) === compare(base)) return "";
-  return compare(actual).startsWith(`${compare(base)}/`) ? actual.slice(base.length + 1) : null;
+  return compare(actual).startsWith(`${compare(base)}/`) ? actual.slice(base.length).replace(/^\/+/, "") : null;
 }
 
 export function pathBasename(path: string): string {

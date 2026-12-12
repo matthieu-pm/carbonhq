@@ -15,6 +15,7 @@ on:
       - "apps/desktop/src-tauri/src/spaces_images.rs"
       - "apps/desktop/src-tauri/src/canvas_library.rs"
       - "apps/desktop/src-tauri/src/git.rs"
+      - "apps/desktop/src-tauri/src/files.rs"
       - "apps/desktop/src-tauri/src/accounts.rs"
       - "apps/desktop/src-tauri/src/apps.rs"
       - "apps/desktop/src-tauri/src/agent_updates.rs"
@@ -70,5 +71,7 @@ jobs:
             pages::images::tests::restores_inline_generation_history pages::images::tests::backfilled_generations `
             canvas_library::tests:: `
             git::tests::removes_a_locked_worktree_and_its_branch `
+            files::tests::nested_tree_entries files::tests::matches_on_a_path_segment `
+            files::tests::splits_the_directory files::tests::flags_what_git_ignores `
             canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests:: `
             github::tests::background_gh_reads_output_without_an_account

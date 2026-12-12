@@ -20,6 +20,8 @@ on:
       - "apps/desktop/src-tauri/src/store.rs"
       - "apps/desktop/src-tauri/src/board/pdf_windows.rs"
       - "apps/desktop/src-tauri/src/spaces_images.rs"
+      - "apps/desktop/src-tauri/src/files.rs"
+      - "apps/desktop/src/lib/paths.ts"
       - "apps/desktop/src-tauri/src/accounts.rs"
       - "apps/desktop/src-tauri/src/apps.rs"
       - "apps/desktop/src-tauri/src/agent_updates.rs"

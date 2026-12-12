@@ -25,4 +25,13 @@ describe("machine paths", () => {
     expect(relativePath(child.replace("//win/", "//other/"), cwd)).toBeNull();
     expect(relativePath("/Work/a.ts", "/work")).toBeNull();
   });
+
+  it("keeps tree keys relative when Files appends a row to a drive or share root", () => {
+    for (const root of ["C:\\", "\\\\nas\\share\\"]) {
+      const remote = `carbon-windows://win/${encodeURIComponent(root)}`;
+      for (const cwd of [root, remote]) {
+        expect(relativePath(`${cwd}/src/100% #1.ts`, cwd)).toBe("src/100% #1.ts");
+      }
+    }
+  });
 });
