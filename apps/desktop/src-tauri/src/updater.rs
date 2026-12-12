@@ -253,14 +253,19 @@ async fn install(app: AppHandle) -> Result<(), InstallError> {
     };
 
     #[cfg(windows)]
-    {
-        crate::desktop_server::stop_server(true).await.map_err(|e| InstallError::install(e.to_string()))?;
+    let restart_on_error = {
+        let restart = crate::desktop_server::stop_server(true).await.map_err(|e| InstallError::install(e.to_string()))?;
         let _ = app.save_window_state(StateFlags::all());
         crate::transcription::audio::restore_other_audio();
-    }
+        restart
+    };
     if let Err(error) = update.install(bytes) {
         #[cfg(windows)]
-        crate::desktop_server::resume();
+        if restart_on_error {
+            if let Err(e) = crate::desktop_server::ensure().await {
+                eprintln!("[update] could not restart the server: {e:#}");
+            }
+        }
         return Err(InstallError::install(error.to_string()));
     }
     // The plugin's own save runs on exit, after the new instance has already

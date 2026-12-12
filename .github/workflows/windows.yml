@@ -10,6 +10,7 @@ on:
       - "apps/desktop/src-tauri/.cargo/config.toml"
       - "apps/desktop/src-tauri/windows/**"
       - "apps/desktop/src-tauri/src/ssh.rs"
+      - "apps/desktop/src-tauri/src/windows_server.rs"
       - "apps/desktop/src-tauri/src/ssh/*.ps1"
       - "apps/desktop/scripts/windows-smoke.ps1"
       - "apps/cli/build.rs"
@@ -167,6 +168,8 @@ jobs:
           key: ${{ steps.inputs.outputs.key }}
       - name: Install, start, reconnect and uninstall
         working-directory: apps/desktop
+        env:
+          CARBON_TEST_RUNNER: ${{ runner.environment }}
         run: ./scripts/windows-smoke.ps1
       - uses: actions/upload-artifact@v4
         with:

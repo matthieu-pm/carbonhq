@@ -32,6 +32,36 @@ function Wait-CarbonServer {
     throw 'The installed CLI could not connect to its server'
 }
 
+function Test-StopDuringBackoff {
+    # Only the disposable hosted runner can exercise the installed CLI's default home.
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:CARBON_TEST_RUNNER -ne 'github-hosted') {
+        throw 'This test requires an isolated GitHub-hosted runner'
+    }
+    $previous = $env:CARBON_HOME
+    $receipt = Join-Path $env:USERPROFILE '.carbon/serve-port'
+    if (Test-Path $receipt) { throw 'Expected an unused default Carbon home' }
+    try {
+        Remove-Item Env:CARBON_HOME
+        $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
+        $childId = Wait-CarbonServer
+        $child = Get-Process -Id $childId
+        $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$childId").ParentProcessId
+        if ($child.Path -ne $gui -or $parentId -ne $supervisor.Id) { throw 'Unexpected test server process' }
+        $child.Kill()
+        if (!$child.WaitForExit(5000) -or $supervisor.HasExited) { throw 'Failed to enter restart backoff' }
+        Invoke-InstalledProgram $cli 'server stop'
+        if (!$supervisor.WaitForExit(5000)) { throw 'Stop during restart backoff left a supervisor' }
+        if ((Get-Content $receipt)[2] -ne "$childId") { throw 'Backoff restarted a stopped server' }
+        Invoke-InstalledProgram $cli 'server start'
+        $restarted = Wait-CarbonServer
+        if ($restarted -eq $childId) { throw 'Explicit CLI start did not replace the crashed server' }
+        Invoke-InstalledProgram $cli 'server stop'
+        Write-Host 'Verified installed CLI stop during backoff and explicit restart'
+    } finally {
+        $env:CARBON_HOME = $previous
+    }
+}
+
 # Keep the optional encoder on the test runner, outside the installed app.
 function Install-TestEncoder {
     $wheel = Join-Path $root 'imageio-ffmpeg.zip'
@@ -204,6 +234,17 @@ process.exit(result.status ?? 1);
         }
         Test-Browser $turn.id 'embedded'
         if ((Wait-CarbonServer) -ne $server) { throw 'The desktop replaced the running server' }
+        Invoke-InstalledProgram $gui '--stop-server'
+        if (!$supervisor.WaitForExit(5000)) { throw 'Stop with an open window left a supervisor' }
+        if (Test-Path $receipt) { Remove-Item $receipt }
+        $delayed = Start-Process -FilePath $gui -ArgumentList '--recover-server' -PassThru
+        if (!$delayed.WaitForExit(5000) -or $delayed.ExitCode -ne 0) { throw 'Delayed recovery ignored stop' }
+        Start-Sleep -Seconds 3
+        if ($window.HasExited -or !$window.Responding) { throw 'Stopping the server closed the desktop' }
+        if (Test-Path $receipt) { throw 'Desktop reconnected after an explicit stop' }
+        $supervisor = Start-Process -FilePath $gui -ArgumentList '--background' -PassThru
+        $server = Wait-CarbonServer
+        Write-Host 'Verified stop with the desktop open, delayed recovery and explicit restart'
     } finally {
         if (!$window.HasExited) {
             $null = $window.CloseMainWindow()
@@ -222,6 +263,7 @@ process.exit(result.status ?? 1);
     $null = Wait-CarbonServer
     Invoke-InstalledProgram $gui '--stop-server'
     if (!$supervisor.WaitForExit(15000)) { throw 'Complete quit failed' }
+    if ($env:GITHUB_ACTIONS -eq 'true') { Test-StopDuringBackoff }
 } finally {
     $log = Join-Path $env:CARBON_HOME 'server.log'
     if (Test-Path $log) { Get-Content $log -Tail 30 }

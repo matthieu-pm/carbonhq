@@ -490,7 +490,7 @@ async fn run(id: String) {
                 Err(e) => set_status(&id, ServerStatus::Disconnected, Some(e)),
             }
             #[cfg(windows)]
-            if let Err(e) = crate::desktop_server::ensure().await {
+            if let Err(e) = crate::desktop_server::recover_if_stopped().await {
                 eprintln!("[server recovery] {e:#}");
             }
             #[cfg(not(windows))]
