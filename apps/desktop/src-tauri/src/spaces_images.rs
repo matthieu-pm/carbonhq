@@ -622,6 +622,7 @@ mod tests {
         fs::write(&log, format!("{}\n", events[0])).unwrap();
         let list = || session_images(&home, Some(&home.join("codex")), index.clone());
         assert_eq!(list().images.len(), 1);
+        let before_append = OUTPUTS.lock().unwrap()[&log].inode;
         use std::io::Write;
         writeln!(
             fs::OpenOptions::new().append(true).open(&log).unwrap(),
@@ -635,6 +636,8 @@ mod tests {
         )
         .unwrap();
         let listing = list();
+        let after_append = OUTPUTS.lock().unwrap()[&log].inode;
+        assert_eq!(before_append, after_append, "appending invalidated the log cache");
         assert_eq!(listing.unavailable, 0);
         assert_eq!(listing.images.len(), 2);
         assert!(listing
