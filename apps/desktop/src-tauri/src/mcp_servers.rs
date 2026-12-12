@@ -10,9 +10,6 @@ use ts_rs::TS;
 use crate::harness::Harness;
 use crate::Fail;
 
-/// Reaps a probe's descendants even when they ignore closed pipes.
-pub(crate) type ProbeGroup = crate::local_servers::ProcessTree;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "snake_case")]

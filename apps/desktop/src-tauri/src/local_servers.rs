@@ -141,29 +141,55 @@ pub(crate) fn kill_pid(pid: u32) {
 /// Keeps a command's descendants owned even after its original process exits.
 #[derive(Debug)]
 pub(crate) struct ProcessTree {
+    #[cfg(unix)]
     pid: Option<u32>,
     #[cfg(windows)]
     job: windows::Job,
 }
 
 impl ProcessTree {
-    /// Attach immediately after spawn, before handing the child to another task.
-    pub(crate) fn new(pid: u32) -> std::io::Result<Self> {
-        Ok(Self {
-            pid: Some(pid),
-            #[cfg(windows)]
-            job: windows::Job::new(pid).inspect_err(|_| {
-                kill_descendants_blocking(pid);
-                kill_pid(pid);
-            })?,
-        })
+    /// Short-lived commands own a Unix process group or a Windows job.
+    pub(crate) fn spawn(command: &mut tokio::process::Command) -> std::io::Result<(tokio::process::Child, Self)> {
+        #[cfg(unix)]
+        {
+            let child = command.process_group(0).spawn()?;
+            let group = Self { pid: child.id() };
+            Ok((child, group))
+        }
+        #[cfg(windows)]
+        Self::spawn_agent(command)
+    }
+
+    /// Unix agents keep their existing process groups. Windows must own the first child before it runs.
+    pub(crate) fn spawn_agent(command: &mut tokio::process::Command) -> std::io::Result<(tokio::process::Child, Self)> {
+        #[cfg(unix)]
+        {
+            Ok((command.spawn()?, Self { pid: None }))
+        }
+        #[cfg(windows)]
+        {
+            let (child, job) = windows::Job::spawn(command)?;
+            Ok((child, Self { job }))
+        }
+    }
+
+    /// ConPTY passes this job to CreateProcessW before the shell starts.
+    #[cfg(windows)]
+    pub(crate) fn empty_job() -> std::io::Result<Self> {
+        Ok(Self { job: windows::Job::new()? })
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn handle(&self) -> std::os::windows::io::RawHandle {
+        self.job.handle()
     }
 
     /// A successful wake may deliberately leave a server running behind it.
     pub(crate) fn disarm(mut self) -> std::io::Result<()> {
         #[cfg(windows)]
         self.job.disarm()?;
-        self.pid = None;
+        #[cfg(unix)]
+        { self.pid = None; }
         Ok(())
     }
 }
@@ -288,6 +314,9 @@ pub(crate) fn descendants(root: u32) -> HashSet<u32> {
 pub(crate) use windows::running as process_running;
 
 #[cfg(windows)]
+pub(crate) mod attributes;
+
+#[cfg(windows)]
 mod windows {
     use super::*;
     use std::{
@@ -297,7 +326,7 @@ mod windows {
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     };
     use windows_sys::Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE, INVALID_HANDLE_VALUE},
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
         NetworkManagement::IpHelper::{
             GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
             TCP_TABLE_OWNER_PID_LISTENER,
@@ -308,11 +337,11 @@ mod windows {
                 Debug::ReadProcessMemory,
                 ToolHelp::{
                     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-                    TH32CS_SNAPPROCESS,
+                    TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, Thread32First, Thread32Next, THREADENTRY32,
                 },
             },
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
+                AssignProcessToJobObject, CreateJobObjectW,
                 JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
                 QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
                 JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -320,7 +349,9 @@ mod windows {
             },
             Threading::{
                 GetExitCodeProcess, GetProcessTimes, OpenProcess, TerminateProcess,
-                PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+                GetProcessIdOfThread, OpenThread, ResumeThread, WaitForSingleObject, CREATE_NO_WINDOW,
+                CREATE_SUSPENDED, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+                PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
                 PROCESS_TERMINATE, PROCESS_VM_READ,
             },
         },
@@ -408,6 +439,53 @@ mod windows {
         }
     }
 
+    // Tokio retains the process handle but closes the primary thread handle after spawn.
+    fn resume(process: HANDLE, pid: u32) -> io::Result<()> {
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut entry = THREADENTRY32 {
+            dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+            ..Default::default()
+        };
+        let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
+        while found {
+            if entry.th32OwnerProcessID == pid {
+                let raw = unsafe {
+                    OpenThread(
+                        THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
+                        0,
+                        entry.th32ThreadID,
+                    )
+                };
+                if raw.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                let thread = unsafe { OwnedHandle::from_raw_handle(raw) };
+                if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != pid
+                    || unsafe { WaitForSingleObject(process, 0) } != WAIT_TIMEOUT
+                {
+                    return Err(io::Error::other(
+                        "The process exited before its thread could resume.",
+                    ));
+                }
+                let suspended = unsafe { ResumeThread(thread.as_raw_handle()) };
+                if suspended == u32::MAX {
+                    return Err(io::Error::last_os_error());
+                }
+                if suspended > 0 {
+                    return Ok(());
+                }
+            }
+            found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
+        }
+        Err(io::Error::other(
+            "The suspended thread was not found.",
+        ))
+    }
+
     #[derive(Debug)]
     pub(super) struct Job {
         handle: OwnedHandle,
@@ -415,59 +493,35 @@ mod windows {
     }
 
     impl Job {
-        pub(super) fn new(pid: u32) -> io::Result<Self> {
+        pub(super) fn new() -> io::Result<Self> {
             let job = Self {
                 handle: owned(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?,
                 armed: true,
             };
             job.limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
-            // Include children already started between spawn and job assignment.
-            // New children inherit the job once the root has been assigned.
-            job.assign(pid)?;
-            for child in descendants(pid).into_iter().filter(|child| *child != pid) {
-                job.assign(child)?;
-            }
             Ok(job)
         }
 
-        fn assign(&self, pid: u32) -> io::Result<()> {
-            let process = match owned(unsafe {
-                OpenProcess(
-                    PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
-                    0,
-                    pid,
-                )
-            }) {
-                Ok(process) => process,
-                Err(error) if error.raw_os_error() == Some(87) => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            let mut in_job = 0;
-            if unsafe {
-                IsProcessInJob(
-                    process.as_raw_handle(),
-                    self.handle.as_raw_handle(),
-                    &mut in_job,
-                )
-            } != 0
-                && in_job != 0
-            {
-                return Ok(());
-            }
-            if unsafe {
-                AssignProcessToJobObject(self.handle.as_raw_handle(), process.as_raw_handle())
-            } == 0
-            {
-                let error = io::Error::last_os_error();
-                let mut exit = 259;
-                if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut exit) } != 0
-                    && exit != 259
-                {
-                    return Ok(());
+        pub(super) fn spawn(command: &mut tokio::process::Command) -> io::Result<(tokio::process::Child, Self)> {
+            let job = Self::new()?;
+            let mut child = command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED).spawn()?;
+            let start = || {
+                let process = child.raw_handle().ok_or_else(|| io::Error::other("Missing process handle"))?;
+                let pid = child.id().ok_or_else(|| io::Error::other("Missing process ID"))?;
+                if unsafe { AssignProcessToJobObject(job.handle.as_raw_handle(), process) } == 0 {
+                    return Err(io::Error::last_os_error());
                 }
+                resume(process, pid)
+            };
+            if let Err(error) = start() {
+                let _ = child.start_kill();
                 return Err(error);
             }
-            Ok(())
+            Ok((child, job))
+        }
+
+        pub(super) fn handle(&self) -> HANDLE {
+            self.handle.as_raw_handle()
         }
 
         fn limits(&self, flags: u32) -> io::Result<()> {
@@ -798,9 +852,8 @@ mod tests {
         use tokio::io::AsyncBufReadExt;
         let shell = windows_shell().to_string_lossy().replace('\'', "''");
         let mut unrelated = powershell("Start-Sleep -Seconds 60").kill_on_drop(true).spawn().unwrap();
-        let mut parent = powershell(&format!("$p = Start-Process -FilePath '{shell}' -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 60') -PassThru; [Console]::WriteLine($p.Id); Start-Sleep -Seconds 60"))
-            .stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-        let tree = ProcessTree::new(parent.id().unwrap()).unwrap();
+        let (mut parent, tree) = ProcessTree::spawn(powershell(&format!("$p = Start-Process -FilePath '{shell}' -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 60') -PassThru; [Console]::WriteLine($p.Id); Start-Sleep -Seconds 60"))
+            .stdout(std::process::Stdio::piped()).kill_on_drop(true)).unwrap();
         let mut line = String::new();
         let mut output = tokio::io::BufReader::new(parent.stdout.take().unwrap());
         tokio::time::timeout(std::time::Duration::from_secs(10), output.read_line(&mut line)).await.unwrap().unwrap();
@@ -818,12 +871,32 @@ mod tests {
 
     #[cfg(windows)]
     #[tokio::test]
+    async fn a_job_reaps_the_child_of_an_immediately_exiting_launcher() {
+        use tokio::io::AsyncBufReadExt;
+        use std::time::Duration;
+        let mut launcher = crate::binpath::command("python.exe");
+        launcher.args(["-c", concat!(
+            "import subprocess, sys\n",
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdout=subprocess.DEVNULL)\n",
+            "print(p.pid, flush=True)\n"
+        )]).stdout(std::process::Stdio::piped()).kill_on_drop(true);
+        let (mut child, tree) = ProcessTree::spawn_agent(&mut launcher).unwrap();
+        let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.unwrap().unwrap();
+        assert!(status.success());
+        let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let pid = lines.next_line().await.unwrap().unwrap().parse().unwrap();
+        assert!(windows::running(pid));
+        drop(tree);
+        assert!(!windows::running(pid));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
     async fn a_job_keeps_ownership_after_the_launcher_exits_and_can_release_a_server() {
         use tokio::io::AsyncBufReadExt;
         let shell = windows_shell().to_string_lossy().replace('\'', "''");
         let script = format!("$p = Start-Process -FilePath '{shell}' -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 60') -PassThru; [Console]::WriteLine($p.Id)");
-        let mut parent = powershell(&script).stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-        let tree = ProcessTree::new(parent.id().unwrap()).unwrap();
+        let (mut parent, tree) = ProcessTree::spawn(powershell(&script).stdout(std::process::Stdio::piped()).kill_on_drop(true)).unwrap();
         let mut line = String::new();
         let mut output = tokio::io::BufReader::new(parent.stdout.take().unwrap());
         tokio::time::timeout(std::time::Duration::from_secs(10), output.read_line(&mut line)).await.unwrap().unwrap();

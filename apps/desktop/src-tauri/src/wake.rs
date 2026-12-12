@@ -488,18 +488,16 @@ async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
     #[cfg(unix)]
     let mut process = crate::binpath::command(&shell);
     #[cfg(unix)]
-    process.args(["-l", "-c", command]).process_group(0);
+    process.args(["-l", "-c", command]);
     #[cfg(windows)]
     let mut process = crate::local_servers::powershell(&format!("& {{ {command} }}; if (-not $?) {{ exit 1 }}; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}"));
-    let mut child = process
+    process
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, group) = crate::local_servers::ProcessTree::spawn(&mut process)
         .map_err(|e| Ran::Failed(format!("could not start: {shell}: {e}")))?;
-    let group = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))
-        .map_err(|e| Ran::Failed(format!("could not own the command process tree: {e}")))?;
     // Read apart from the exit: a helper the command left in the background
     // inherits the pipe and holds it open long after the shell is done.
     let stderr = Arc::new(Mutex::new(Vec::new()));

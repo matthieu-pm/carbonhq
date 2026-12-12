@@ -160,21 +160,16 @@ pub async fn init(
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .args(args)
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start pi")?;
-
-    #[cfg(windows)]
-    let process_tree = Arc::new(crate::local_servers::ProcessTree::new(
-        child.id().context("the agent has already exited")?,
-    ).context("couldn't own the agent process tree")?);
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;
@@ -311,7 +306,7 @@ pub async fn init(
         id: session_id.to_string(),
         child,
         #[cfg(windows)]
-        process_tree: Some(process_tree),
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: Transport::Pi(client),
         harness: Pi,
         // The unset sentinel where pi chose for itself, which is what
@@ -494,15 +489,10 @@ pub async fn shutdown(child: &mut Child, client: &PiClient) {
     }
 }
 
-#[cfg(windows)]
-type ProbeTree = crate::local_servers::ProcessTree;
-#[cfg(not(windows))]
-type ProbeTree = ();
-
 /// Spawns a throwaway pi for a picker to ask one question of, in `cwd` where
 /// the answer depends on the directory. `what` names the question for the
 /// spawn error.
-pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient, ProbeTree)> {
+pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child, PiClient, crate::local_servers::ProcessTree)> {
     let bin = crate::binpath::pi().await;
     let mut command = crate::binpath::command(&bin);
     command
@@ -521,16 +511,8 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let mut child = command
-        .spawn()
+    let (mut child, process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start pi to ask for its {what}"))?;
-
-    #[cfg(windows)]
-    let process_tree = crate::local_servers::ProcessTree::new(
-        child.id().context("the probe has already exited")?,
-    ).context("couldn't own the pi probe process tree")?;
-    #[cfg(not(windows))]
-    let process_tree = ();
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;

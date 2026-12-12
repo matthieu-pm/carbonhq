@@ -161,7 +161,7 @@ pub async fn init(
         command.env("CARBON_ENDPOINT", endpoint);
     }
 
-    let mut child = command
+    command
         .args(args)
         .current_dir(cwd)
         // How the CLI knows which session is calling it, which is what links a
@@ -174,14 +174,9 @@ pub async fn init(
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .map_err(|error| anyhow::anyhow!("couldn't start claude: {error}"))?;
-
-    #[cfg(windows)]
-    let process_tree = Arc::new(crate::local_servers::ProcessTree::new(
-        child.id().context("the agent has already exited")?,
-    ).context("couldn't own the agent process tree")?);
 
     let stdin = Arc::new(Mutex::new(child.stdin.take().context("failed to take stdin")?));
     let stdout = child.stdout.take().context("failed to take stdout")?;
@@ -241,7 +236,7 @@ pub async fn init(
         id: session_id.to_string(),
         child,
         #[cfg(windows)]
-        process_tree: Some(process_tree),
+        process_tree: Some(Arc::new(_process_tree)),
         stdin: crate::session::Transport::Lines(stdin),
         harness: ClaudeCode,
         model: model.id.clone(),

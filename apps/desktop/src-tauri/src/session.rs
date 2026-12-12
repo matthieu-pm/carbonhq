@@ -4778,8 +4778,7 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         let slot = manager.slot(&id).await;
         let spawn = || {
-            let child = powershell("Start-Sleep -Seconds 60").kill_on_drop(true).spawn().unwrap();
-            let job = ProcessTree::new(child.id().unwrap()).unwrap();
+            let (child, job) = ProcessTree::spawn(powershell("Start-Sleep -Seconds 60").kill_on_drop(true)).unwrap();
             PROCESS_TREES.lock().unwrap().entry(id.clone()).or_default().push(Arc::new(job));
             child
         };

@@ -775,12 +775,9 @@ impl Peer {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
-            #[cfg(unix)]
-            command.process_group(0);
-            let mut child = command.spawn().context("couldn't start MCP command")?;
+            let (mut child, tree) = crate::local_servers::ProcessTree::spawn(&mut command).context("couldn't start MCP command")?;
             let mut stdin = child.stdin.take().context("missing MCP stdin")?;
             let mut stdout = BufReader::new(child.stdout.take().context("missing MCP stdout")?);
-            let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))?;
             tokio::spawn(async move {
                 let _tree = tree;
                 let read = async {

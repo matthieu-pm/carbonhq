@@ -22,6 +22,9 @@ on:
       - "apps/desktop/src-tauri/src/binpath.rs"
       - "apps/desktop/src-tauri/src/github.rs"
       - "apps/desktop/src-tauri/src/local_servers.rs"
+      - "apps/desktop/src-tauri/src/local_servers/**"
+      - "apps/desktop/src-tauri/src/terminal.rs"
+      - "apps/desktop/src-tauri/src/terminal/**"
       - "apps/desktop/src-tauri/src/mcp/**"
       - "apps/desktop/src-tauri/src/mcp_servers.rs"
       - "apps/desktop/src-tauri/src/session.rs"
@@ -80,6 +83,6 @@ jobs:
             git::tests::removes_a_locked_worktree_and_its_branch `
             files::tests::nested_tree_entries files::tests::matches_on_a_path_segment `
             files::tests::splits_the_directory files::tests::flags_what_git_ignores `
-            canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests:: `
+            canvas_media::tests:: local_servers::tests:: terminal::tests:: apps::tests::powershell_ binpath::tests:: `
             session::tests::windows_cleanup session::tests::a_busy_session_holds_up_only_itself `
             ssh::tests::windows_ mcp:: mcp_servers::tests:: github::tests::background_gh_reads_output_without_an_account

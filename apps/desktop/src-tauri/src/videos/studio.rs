@@ -173,10 +173,7 @@ async fn run(log: &Path, dir: &Path, node: &Node, program: &Path, args: &[&str],
         .kill_on_drop(true);
     openmotion_env(&mut command, node);
     let name = format!("{} {}", program.file_name().and_then(|n| n.to_str()).unwrap_or("?"), args.join(" "));
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn().map_err(|e| format!("could not run `{name}`: {e}"))?;
-    let _tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child")).map_err(|e| e.to_string())?;
+    let (mut child, _tree) = crate::local_servers::ProcessTree::spawn(&mut command).map_err(|e| format!("could not run `{name}`: {e}"))?;
     let status = tokio::time::timeout(limit, child.wait())
         .await
         .map_err(|_| format!("`{name}` took too long"))?
@@ -444,11 +441,8 @@ async fn ensure_editor(id: &str) -> Result<Editor, String> {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     openmotion_env(&mut command, &node);
-    #[cfg(unix)]
-    command.process_group(0);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let child = command.spawn().map_err(|e| format!("Could not start the video editor: {e}"))?;
-    let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child")).map_err(|e| e.to_string())?;
+    let (child, tree) = crate::local_servers::ProcessTree::spawn(&mut command).map_err(|e| format!("Could not start the video editor: {e}"))?;
     let out = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
         .await
         .map_err(|_| "The video editor took too long to start.".to_string())?

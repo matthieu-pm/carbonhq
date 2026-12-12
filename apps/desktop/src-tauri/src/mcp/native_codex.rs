@@ -292,15 +292,12 @@ impl Connection {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
         if let Some(home) = home {
             command
                 .env("CODEX_HOME", home)
                 .args(["-c", "mcp_oauth_credentials_store=\"file\""]);
         }
-        let mut child = command
-            .spawn()
+        let (mut child, tree) = crate::local_servers::ProcessTree::spawn(&mut command)
             .context("Install a current Codex CLI to connect Figma")?;
         let client = RpcClient::new(child.stdin.take().context("missing Codex input")?);
         let mut stdout = BufReader::new(child.stdout.take().context("missing Codex output")?);
@@ -318,7 +315,6 @@ impl Connection {
             cancelled: Default::default(),
             calls: Mutex::new(()),
         });
-        let tree = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))?;
         let read = runtime.clone();
         let task = tokio::spawn(async move {
             let lines = async {

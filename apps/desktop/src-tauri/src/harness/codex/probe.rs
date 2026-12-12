@@ -39,23 +39,16 @@ pub async fn ask(cwd: Option<&str>, method: &str, params: Value) -> Result<Value
         command.current_dir(cwd);
     }
 
-    let mut child = command
+    command
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // Belt to the kill's braces: it covers this whole future being dropped,
         // which the explicit kill below cannot, since it never runs then.
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start codex to ask it {method}"))?;
-
-    // Taken before the ask, so nothing it does borrows the child and the kill
-    // below has one exit path to sit on.
-    #[cfg(windows)]
-    let _process_tree = crate::local_servers::ProcessTree::new(
-        child.id().context("the probe has already exited")?,
-    ).context("couldn't own the probe process tree")?;
 
     let stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;

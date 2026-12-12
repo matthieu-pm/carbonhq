@@ -207,21 +207,16 @@ async fn probe(cwd: &str, ask: ControlRequest<'_>) -> Result<Value> {
 
 /// Owns the whole probe tree, including MCP servers that ignore closed pipes.
 async fn probe_command(mut command: Command, ask: ControlRequest<'_>) -> Result<Value> {
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // The read below can end early — a timeout, an unreadable reply — and
         // the child waits on a stdin that never closes, so dropping it has to be
         // enough to reap it.
-        .kill_on_drop(true)
-        .spawn()
+        .kill_on_drop(true);
+    let (mut child, _group) = crate::local_servers::ProcessTree::spawn(&mut command)
         .context("couldn't start claude to initialize")?;
-    let _group = crate::mcp_servers::ProbeGroup::new(
-        child.id().context("the probe has already exited")?,
-    ).context("couldn't own the Claude probe process tree")?;
 
     let mut stdin = child.stdin.take().context("failed to take stdin")?;
     let stdout = child.stdout.take().context("failed to take stdout")?;

@@ -1,6 +1,7 @@
 //! Private DevTools pipes with an explicit inheritance list and a job for renderer cleanup.
 
 use super::*;
+use crate::local_servers::attributes::Attributes;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
@@ -11,67 +12,13 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, InitializeProcThreadAttributeList, ResumeThread,
-    TerminateProcess, UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    CreateProcessW, GetCurrentProcess, ResumeThread,
+    TerminateProcess, CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
     PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 pub(super) struct Child {
     _job: OwnedHandle,
-}
-
-struct Attributes {
-    storage: Vec<usize>,
-    initialized: bool,
-}
-
-impl Attributes {
-    fn new(handles: &[HANDLE]) -> io::Result<Self> {
-        let mut bytes = 0;
-        unsafe {
-            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut bytes);
-        }
-        if bytes == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut attributes = Self {
-            storage: vec![0; bytes.div_ceil(std::mem::size_of::<usize>())],
-            initialized: false,
-        };
-        if unsafe { InitializeProcThreadAttributeList(attributes.pointer(), 1, 0, &mut bytes) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        attributes.initialized = true;
-        if unsafe {
-            UpdateProcThreadAttribute(
-                attributes.pointer(),
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                handles.as_ptr().cast(),
-                std::mem::size_of_val(handles),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(attributes)
-    }
-
-    fn pointer(&mut self) -> *mut std::ffi::c_void {
-        self.storage.as_mut_ptr().cast()
-    }
-}
-
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        if self.initialized {
-            unsafe {
-                DeleteProcThreadAttributeList(self.pointer());
-            }
-        }
-    }
 }
 
 fn inherited(handle: HANDLE) -> io::Result<OwnedHandle> {
@@ -150,7 +97,10 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
         err.as_raw_handle(),
         null.as_raw_handle(),
     ];
-    let mut attributes = Attributes::new(&handles)?;
+    let mut attributes = Attributes::new(1)?;
+    unsafe {
+        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.as_ptr().cast(), std::mem::size_of_val(&handles))?;
+    }
     let job = job()?;
     let mut user_data = std::ffi::OsString::from("--user-data-dir=");
     user_data.push(profile);
@@ -247,6 +197,7 @@ fn spawn(exe: &Path, profile: &Path, sandboxed: bool) -> io::Result<(Child, File
 #[cfg(test)]
 mod tests {
     use super::*;
+use crate::local_servers::attributes::Attributes;
 
     #[test]
     fn quotes_profile_paths_for_create_process() {

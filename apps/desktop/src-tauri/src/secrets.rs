@@ -638,16 +638,11 @@ async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
     if let Some(path) = file {
         cmd.env("CARBON_SECRET_FILE", path);
     }
-    let mut child = cmd
-        .spawn()
+    let (mut child, _group) = crate::local_servers::ProcessTree::spawn(&mut cmd)
         .map_err(|_| "Could not start the approved command.")?;
-    let _group = crate::local_servers::ProcessTree::new(child.id().expect("spawned child"))
-        .map_err(|_| "Could not own the approved command's process tree.")?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let result = tokio::time::timeout(RUN_LIMIT, async {

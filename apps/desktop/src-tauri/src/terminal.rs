@@ -5,7 +5,12 @@ use std::time::Duration;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use portable_pty::PtySize;
+#[cfg(unix)]
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty};
+
+#[cfg(windows)]
+mod windows;
 use serde::Serialize;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -25,11 +30,13 @@ struct Tab {
     info: TabInfo,
     owner: Uuid,
     session: String,
+    #[cfg(unix)]
     master: Mutex<Box<dyn MasterPty + Send>>,
-    input: Mutex<Box<dyn Write + Send>>,
-    child: Mutex<Box<dyn Child + Send + Sync>>,
     #[cfg(windows)]
-    tree: Mutex<Option<crate::local_servers::ProcessTree>>,
+    master: Mutex<windows::Terminal>,
+    input: Mutex<Box<dyn Write + Send>>,
+    #[cfg(unix)]
+    child: Mutex<Box<dyn Child + Send + Sync>>,
     output: watch::Sender<Output>,
 }
 
@@ -89,35 +96,28 @@ impl Tab {
             std::path::Path::new(cwd).is_dir(),
             "The session working directory is unavailable."
         );
-        let pair = native_pty_system().openpty(size(80, 24))?;
-        let mut reader = pair.master.try_clone_reader()?;
-        let input = pair.master.take_writer()?;
         #[cfg(unix)]
-        let mut command = CommandBuilder::new_default_prog();
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = CommandBuilder::new(crate::local_servers::windows_shell());
-            command.arg("-NoLogo");
-            command
+        let (master, mut reader, input, child) = {
+            let pair = native_pty_system().openpty(size(80, 24))?;
+            let reader = pair.master.try_clone_reader()?;
+            let input = pair.master.take_writer()?;
+            let mut command = CommandBuilder::new_default_prog();
+            command.cwd(cwd);
+            command.env("TERM", "xterm-256color");
+            let child = pair.slave.spawn_command(command).context("Could not start the session shell")?;
+            (pair.master, reader, input, child)
         };
-        command.cwd(cwd);
-        command.env("TERM", "xterm-256color");
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .context("Could not start the session shell")?;
-        drop(pair.slave);
         #[cfg(windows)]
-        let tree = crate::local_servers::ProcessTree::new(child.process_id().context("The shell has no process id")?)?;
+        let (master, mut reader, input) = windows::Terminal::spawn(cwd, size(80, 24))
+            .context("Could not start the session shell")?;
         let tab = Arc::new(Self {
             info,
             owner,
             session,
-            master: Mutex::new(pair.master),
+            master: Mutex::new(master),
             input: Mutex::new(input),
+            #[cfg(unix)]
             child: Mutex::new(child),
-            #[cfg(windows)]
-            tree: Mutex::new(Some(tree)),
             output: watch::channel(Output::default()).0,
         });
         let shell = tab.clone();
@@ -132,6 +132,7 @@ impl Tab {
                 }
             }
             shell.output.send_modify(|out| out.exited = true);
+            #[cfg(unix)]
             while matches!(shell.child.lock().unwrap().try_wait(), Ok(None)) {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -139,10 +140,15 @@ impl Tab {
         Ok(tab)
     }
 
+    #[cfg(windows)]
+    fn stop(&self) -> Result<()> {
+        self.master.lock().unwrap().stop();
+        Ok(())
+    }
+
+    #[cfg(unix)]
     fn stop(&self) -> Result<()> {
         let mut child = self.child.lock().unwrap();
-        #[cfg(windows)]
-        self.tree.lock().unwrap().take();
         if child.try_wait()?.is_none() {
             if let Some(pid) = child.process_id() {
                 crate::local_servers::kill_descendants_blocking(pid);
@@ -242,7 +248,8 @@ pub(crate) fn resize(
         .master
         .lock()
         .unwrap()
-        .resize(size(cols, rows))?;
+        .resize(size(cols, rows))
+        .context("Could not resize the session shell")?;
     Ok(())
 }
 
@@ -341,5 +348,34 @@ mod tests {
         let text = String::from_utf8(output.unwrap()).unwrap();
         assert!(text.contains("32 91"));
         assert!(find(owner, &session, id).is_err());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_the_terminal_stops_a_background_process() {
+        let owner = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let session = id.to_string();
+        let cwd = std::env::temp_dir();
+        let receipt = cwd.join(format!("carbon-terminal-{id}.pid"));
+        let tab = Tab::spawn(TabInfo { id, number: 1 }, owner, session.clone(), cwd.to_str().unwrap()).unwrap();
+        TABS.lock().unwrap().push(tab);
+        let script = format!(
+            "$p = Start-Process (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile -Command Start-Sleep 60' -PassThru; Set-Content -Encoding ascii -LiteralPath 'carbon-terminal-{id}.pid' -Value $p.Id\r"
+        );
+        write(owner, &session, id, script).await.unwrap();
+        let pid = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if let Some(pid) = std::fs::read_to_string(&receipt).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await;
+        let _ = std::fs::remove_file(receipt);
+        let running = pid.as_ref().is_ok_and(|pid| crate::local_servers::process_running(*pid));
+        close(move |t| t.id == id).await.unwrap();
+        assert!(running, "The terminal did not start a child: {pid:?}");
+        assert!(!crate::local_servers::process_running(pid.unwrap()));
     }
 }

@@ -1055,7 +1055,7 @@ async fn run_check(folder: &Path, command: &str) -> Result<String> {
     #[cfg(unix)]
     command_line.process_group(0);
     #[cfg(windows)]
-    let (mut child, _job) = check_windows::spawn(&mut command_line)?;
+    let (mut child, _job) = crate::local_servers::ProcessTree::spawn(&mut command_line)?;
     #[cfg(not(windows))]
     let mut child = command_line.spawn()?;
     #[cfg(unix)]
