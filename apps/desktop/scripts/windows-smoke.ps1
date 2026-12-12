@@ -106,14 +106,16 @@ process.exit(result.status ?? 1);
             Start-Sleep -Seconds 1
         }
         if ($window.MainWindowHandle -eq 0 -or !$window.Responding) { throw 'Carbon did not show a responsive window' }
-        $runtime = Join-Path $env:USERPROFILE '.carbon/cef/*/runtime'
+        # A wildcard also sees the .part directory while Chromium is unpacking.
+        $version = Select-String -Path src-tauri/src/chromium.rs -Pattern '^pub const VERSION: &str = "([^"]+)"'
+        $runtime = Join-Path $env:USERPROFILE ".carbon/cef/$($version.Matches[0].Groups[1].Value)/runtime"
         for ($i = 0; $i -lt 240; $i++) {
             if ($window.HasExited) { throw "Carbon exited during Chromium setup with $($window.ExitCode)" }
-            if (Test-Path "$runtime/libcef.dll") { break }
+            if (Test-Path -LiteralPath "$runtime/libcef.dll") { break }
             Start-Sleep -Seconds 1
         }
         foreach ($file in @('libcef.dll', 'icudtl.dat', 'resources.pak', 'locales/en-US.pak')) {
-            if (!(Test-Path "$runtime/$file")) { throw "Chromium setup failed to install $file" }
+            if (!(Test-Path -LiteralPath "$runtime/$file")) { throw "Chromium setup failed to install $file" }
         }
         Test-EmbeddedBrowser $turn.id
         if ((Wait-CarbonServer) -ne $server) { throw 'The desktop replaced the running server' }
