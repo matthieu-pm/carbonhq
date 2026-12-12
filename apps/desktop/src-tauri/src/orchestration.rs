@@ -23,6 +23,8 @@ pub(crate) mod inbox;
 pub(crate) mod tasks;
 #[path = "orchestration/transcript.rs"]
 mod transcript;
+#[path = "orchestration/questions.rs"]
+pub(crate) mod questions;
 #[cfg(any(feature = "serve", feature = "desktop"))]
 #[path = "orchestration/collect.rs"]
 mod collect;
@@ -137,6 +139,7 @@ pub async fn serve(app: Sink) -> Result<()> {
         .with_context(|| format!("could not bind {}", path.display()))?;
 
     tasks::start(app.clone()).await?;
+    questions::start();
     inbox::start(app.clone()).await?;
     crate::pr_watch::start();
     #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -164,6 +167,7 @@ pub async fn serve(app: Sink) -> Result<()> {
 /// Reconcile durable work before the server accepts clients or starts delivery workers.
 pub(crate) async fn recover_startup(app: &Sink) {
     if let Err(error) = inbox::recover_startup().await { eprintln!("[inbox recovery err] {error:#}"); }
+    if let Err(error) = questions::recover_startup().await { eprintln!("[child question recovery err] {error:#}"); }
     if let Err(error) = tasks::recover_startup(app).await { eprintln!("[task recovery err] {error:#}"); }
     if let Err(error) = receipts::recover_startup().await { eprintln!("[receipt recovery err] {error:#}"); }
 }
@@ -285,6 +289,7 @@ fn session_named(request: &Request) -> Option<&str> {
         Request::Recovery(carbon_proto::RecoveryRequest::List { session_id }) => session_id.as_deref(),
         Request::Recovery(carbon_proto::RecoveryRequest::Resume { session_id, .. } | carbon_proto::RecoveryRequest::Retry { session_id, .. } | carbon_proto::RecoveryRequest::Dismiss { session_id, .. }) => Some(session_id),
         Request::DeliveryStatus(r) | Request::CancelDelivery(r) => Some(&r.session_id),
+        Request::Question(carbon_proto::QuestionRequest::List { session_id, .. } | carbon_proto::QuestionRequest::Answer { session_id, .. }) => Some(session_id),
         Request::SendMessage(r) => Some(&r.session_id),
         Request::ReadSession(r) => Some(&r.session_id),
         Request::WaitSession(r) => Some(&r.session_id),
@@ -867,6 +872,7 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
         Request::Pr(request) => crate::pr_watch::request(request).await,
         Request::ReadSession(read) => transcript::read(read).await,
         Request::WaitSession(wait) => transcript::wait(wait).await,
+        Request::Question(request) => questions::request(request, app).await,
         Request::DeliveryStatus(reference) => inbox::status(reference, false).await,
         Request::CancelDelivery(reference) => inbox::status(reference, true).await,
         Request::LookupReceipt(lookup) => lookup_receipt(&lookup.request, None, None).await,

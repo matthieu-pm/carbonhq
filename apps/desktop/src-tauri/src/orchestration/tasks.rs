@@ -303,6 +303,18 @@ pub(super) async fn register(
     Ok(summary)
 }
 
+/// The session that delegated `child`'s unfinished task, which need not be
+/// the session that created `child`: a task can be sent to any session.
+pub(super) async fn delegator(child: &str) -> Result<Option<String>> {
+    Ok(Locked::load()
+        .await?
+        .registry
+        .tasks
+        .values()
+        .find(|r| r.summary.child_session_id == child && r.summary.result.is_none())
+        .map(|r| r.summary.parent_session_id.clone()))
+}
+
 /// Recover a missing creation reply from its durable task and the acknowledged session index.
 pub(super) async fn by_operation(operation: &str) -> Result<Option<TaskSummary>> {
     let found = {

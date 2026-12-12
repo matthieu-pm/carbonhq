@@ -171,7 +171,7 @@ try:
     wait_for(lambda: inspect(child['taskId'])['state'] == 'running' and inspect(other['taskId'])['state'] == 'running')
     follow = send('nested', 'must never execute', 'cancel-follow')['delivery']
     nested_follow = send('grandchild', 'nested must never execute', 'cancel-nested')['delivery']
-    composer = ws('send_msg', dict(sessionId=ids['nested'], prompt='composer must never execute', attachmentPaths=[], harness='claude_code', model='sonnet', effort='high', permissionMode='plan', fast=False, cwd=str(home / 'repo'), useWorktree=False, isNewSession=False))
+    composer = ws('send_msg', dict(sessionId=ids['nested'], prompt='composer must never execute', attachmentPaths=[], harness='claude_code', model='sonnet', effort='high', permissionMode='plan', fast=False, cwd=str(home / 'repo'), useWorktree=False, isNewSession=False, delivery='queue'))
     assert composer['queued']['text'] == 'composer must never execute'
     out = inspect(parent['taskId'], 'cancel')
     assert out['state'] == 'canceled', out

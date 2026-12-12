@@ -514,6 +514,31 @@ pub(super) async fn cancel_pending(session: &str, all: bool, operation: &str) ->
     Ok(())
 }
 
+/// Cancels `message_id` if it is still only accepted. False when there is no
+/// such message or it already entered submission, which is not an error here:
+/// a notice the recipient already read cannot be taken back.
+pub(crate) async fn withdraw(message_id: &str, reason: &str) -> Result<bool> {
+    let Some(mut dispatch) = load(&root().await?, message_id).await? else {
+        return Ok(false);
+    };
+    if dispatch.record.summary.state != DeliveryState::Accepted {
+        return Ok(false);
+    }
+    dispatch.cancel(reason).await?;
+    Ok(true)
+}
+
+/// Cancels every accepted message whose request ID starts with `prefix`.
+pub(super) async fn withdraw_all(prefix: &str, reason: &str) -> Result<()> {
+    let root = root().await?;
+    for summary in records(&root).await? {
+        if summary.state == DeliveryState::Accepted && summary.request_id.starts_with(prefix) {
+            withdraw(&summary.message_id, reason).await?;
+        }
+    }
+    Ok(())
+}
+
 /// One worker per recipient preserves ordering while unrelated recipients dispatch independently.
 pub(super) async fn start(app: Sink) -> Result<()> {
     let root = root().await?;
