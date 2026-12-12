@@ -175,6 +175,7 @@ impl Files {
                 // The path judged is the one opened, so a symlink swapped in between reaches nothing more.
                 let file = std::fs::File::open(&real).map_err(|e| match e.kind() {
                     std::io::ErrorKind::NotFound => format!("No file at {path}."),
+                    _ if real.is_dir() => format!("{path} is a folder, not a file."),
                     _ => format!("Can't read {path}: {e}"),
                 })?;
                 let meta = file.metadata().map_err(|e| format!("Can't read {path}: {e}"))?;
@@ -564,7 +565,8 @@ mod tests {
 
     #[test]
     fn a_malformed_scope_is_refused_rather_than_read() {
-        let good = json!({ "carbon": ["/h/.carbon"], "own": [], "shots": [], "shotPrefixes": [], "private": [] });
+        let home = std::env::temp_dir().join(".carbon");
+        let good = json!({ "carbon": [home], "own": [], "shots": [], "shotPrefixes": [], "private": [] });
         assert!(Scope::read(&good).is_ok());
         let broken = |f: &dyn Fn(&mut Value)| {
             let mut v = good.clone();
@@ -573,7 +575,7 @@ mod tests {
         };
         for error in [
             broken(&|v| v["carbon"] = json!([])),
-            broken(&|v| v["carbon"] = json!("/h/.carbon")),
+            broken(&|v| v["carbon"] = json!(home)),
             broken(&|v| v["own"] = json!(["relative/dir"])),
             broken(&|v| v["private"] = json!([7])),
             broken(&|v| v["shotPrefixes"] = json!([""])),

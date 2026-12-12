@@ -1677,7 +1677,13 @@ fn repo_root(dir: &Path) -> Option<String> {
         return None;
     }
 
-    main_worktree(&String::from_utf8(output.stdout).ok()?)
+    let root = main_worktree(&String::from_utf8(output.stdout).ok()?)?;
+    // Git uses forward slashes on Windows, while Carbon keys projects by their canonical path.
+    #[cfg(windows)]
+    if let Ok(path) = std::fs::canonicalize(&root) {
+        return Some(path.to_string_lossy().into_owned());
+    }
+    Some(root)
 }
 
 /// The first record's path, or `None` for a bare repo — nothing is checked out

@@ -19,6 +19,7 @@ on:
       - "apps/cli/build.rs"
       - "apps/cli/Cargo.*"
       - "apps/cli/src/**"
+      - "apps/cli/skill/SKILL.md"
       - "crates/carbon-proto/**"
       - "apps/cli/tests/**"
       - "apps/desktop/src-tauri/src/orchestration/receipts.rs"
