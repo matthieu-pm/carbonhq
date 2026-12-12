@@ -388,48 +388,6 @@ mod tests {
         }
     }
 
-    fn junction(path: &Path, target: &Path) -> io::Result<()> {
-        use windows_sys::Win32::System::{Ioctl::FSCTL_SET_REPARSE_POINT, IO::DeviceIoControl};
-        std::fs::create_dir(path)?;
-        let file = OpenOptions::new()
-            .write(true)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        let target = wide_path(target)?;
-        let mut substitute: Vec<u16> = "\\??\\".encode_utf16().collect();
-        substitute.extend_from_slice(&target[4..target.len() - 1]);
-        let length = substitute.len() * 2;
-        let mut buffer = vec![];
-        buffer.extend_from_slice(&0xa0000003u32.to_le_bytes());
-        buffer.extend_from_slice(&((8 + length + 4) as u16).to_le_bytes());
-        buffer.extend_from_slice(&0u16.to_le_bytes());
-        buffer.extend_from_slice(&0u16.to_le_bytes());
-        buffer.extend_from_slice(&(length as u16).to_le_bytes());
-        buffer.extend_from_slice(&((length + 2) as u16).to_le_bytes());
-        buffer.extend_from_slice(&0u16.to_le_bytes());
-        for value in substitute {
-            buffer.extend_from_slice(&value.to_le_bytes());
-        }
-        buffer.extend_from_slice(&[0; 4]);
-        let mut written = 0;
-        if unsafe {
-            DeviceIoControl(
-                file.as_raw_handle(),
-                FSCTL_SET_REPARSE_POINT,
-                buffer.as_ptr().cast(),
-                buffer.len() as u32,
-                std::ptr::null_mut(),
-                0,
-                &mut written,
-                std::ptr::null_mut(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
     #[test]
     fn windows_aliases_are_never_storage_names() {
         for name in [
@@ -460,7 +418,7 @@ mod tests {
         std::fs::write(outside.join("keep.md"), b"Keep me").unwrap();
         let root = scratch.0.join("root");
         std::fs::create_dir(&root).unwrap();
-        junction(&root.join("junction"), &outside).unwrap();
+        crate::store::windows_files::junction(&root.join("junction"), &outside).unwrap();
         assert!(Directory::private(&root.join("junction/nested")).is_err());
         assert!(!outside.join("nested").exists());
         assert_eq!(std::fs::read(outside.join("keep.md")).unwrap(), b"Keep me");
