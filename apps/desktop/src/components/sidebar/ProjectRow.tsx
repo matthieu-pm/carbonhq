@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HoverCard } from "radix-ui";
-import { Archive, Ellipsis, Folder, MessageCircle, Pin, PinOff, Settings, SquarePen, X } from "lucide-react";
+import { Archive, Ellipsis, Folder, Pin, PinOff, Settings, SquarePen, X } from "lucide-react";
 import Orb from "@/components/Orb";
 import { useWarmHoverCard } from "@/hooks/useWarmHoverCard";
 import ProfileIcon from "@/components/ProfileIcon";
@@ -16,9 +16,10 @@ import { Kbd } from "@/components/ui/kbd";
 import OfflineMark from "@/components/sidebar/OfflineMark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { projectAppearance } from "@/lib/projectAppearance";
-import { projectFolders, shortFolder } from "@/lib/projectFolders";
+import { machinesOf, sharedProject } from "@/lib/projectMachines";
+import type { Machine } from "@/components/projects/Machine";
+import ProjectCard from "@/components/projects/ProjectCard";
 import type { ProjectMark } from "@/lib/sessionGroups";
-import { splitPath } from "@/lib/transport";
 import { cn } from "@/lib/utils";
 import type { Offline } from "@/lib/wake";
 import type { Project } from "@/types/events";
@@ -51,6 +52,7 @@ export default function ProjectRow({
   mark,
   chats,
   actions,
+  machines,
 }: {
   /// `null` for the Other run.
   project: Project | null;
@@ -67,6 +69,7 @@ export default function ProjectRow({
   /// How many chats the live list holds here, for the hover card.
   chats: number;
   actions?: ProjectActions;
+  machines: Machine[];
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const card = useWarmHoverCard();
@@ -104,7 +107,9 @@ export default function ProjectRow({
       )}
       <span className="min-w-0 flex-1 truncate text-ui">
         {label}
-        {server !== null && <span className="text-muted-foreground/40">-{server}</span>}
+        {machines.length > 1
+          ? <span className="ml-1.5 text-xs text-muted-foreground">{machines.length} machines</span>
+          : server !== null && <span className="text-muted-foreground/40">-{server}</span>}
       </span>
       {offline && <OfflineMark offline={offline} focusable />}
 
@@ -183,73 +188,11 @@ export default function ProjectRow({
           collisionPadding={12}
           className="z-50 w-80 rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 backdrop-blur-xl data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
         >
-          <ProjectCard project={project} label={label} chats={chats} actions={actions} />
+          <ProjectCard project={sharedProject(project)} chats={chats} machines={machines}
+            onTogglePin={actions.onTogglePin} onEdit={actions.onEdit} />
         </HoverCard.Content>
       </HoverCard.Portal>
     </HoverCard.Root>
-  );
-}
-
-/// The hover card's body: name and pin, chat count, folders, Edit project.
-function ProjectCard({
-  project,
-  label,
-  chats,
-  actions,
-}: {
-  project: Project;
-  label: string;
-  chats: number;
-  actions: ProjectActions;
-}) {
-  const line = "flex min-h-7 items-center gap-2 px-2 text-ui";
-  return (
-    <div className="flex flex-col">
-      <div className={cn(line, "pr-1")}>
-        <ProfileIcon appearance={projectAppearance(project)} className="size-4" />
-        <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={project.pinned ? "Unpin project" : "Pin project"}
-              aria-pressed={project.pinned}
-              className={project.pinned ? "text-foreground" : "text-muted-foreground"}
-              onClick={actions.onTogglePin}
-            >
-              {project.pinned ? <PinOff /> : <Pin />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top">{project.pinned ? "Unpin" : "Pin"}</TooltipContent>
-        </Tooltip>
-      </div>
-      <div className={cn(line, "text-muted-foreground")}>
-        <MessageCircle className="size-4 shrink-0" strokeWidth={1.75} />
-        {chats === 1 ? "1 chat" : `${chats} chats`}
-      </div>
-
-      <div className="my-1 h-px bg-hairline" />
-      {projectFolders(project).map((folder, i) => (
-        <div key={folder} className={cn(line, "text-muted-foreground")} title={folder}>
-          <Folder className="size-4 shrink-0" strokeWidth={1.75} />
-          <span className="min-w-0 flex-1 truncate">{shortFolder(splitPath(folder).path)}</span>
-          {i === 0 && project.folders?.length > 0 && (
-            <span className="shrink-0 text-xs text-muted-foreground/60">Primary</span>
-          )}
-        </div>
-      ))}
-
-      <div className="my-1 h-px bg-hairline" />
-      <button
-        type="button"
-        onClick={actions.onEdit}
-        className={cn(line, "w-full cursor-pointer rounded-md text-left hover:bg-accent hover:text-accent-foreground")}
-      >
-        <Settings className="size-4 shrink-0" strokeWidth={1.75} />
-        Edit project
-      </button>
-    </div>
   );
 }
 
@@ -357,12 +300,16 @@ function ProjectMenu({
               variant="destructive"
               className="text-ui"
               onSelect={(e) => {
+                if (machinesOf(project).length > 1) {
+                  pending.current = actions.onRemove;
+                  return;
+                }
                 e.preventDefault();
                 setConfirming(true);
               }}
             >
               <X />
-              Remove project
+              {machinesOf(project).length > 1 ? "Unlink machine…" : "Remove project"}
             </DropdownMenuItem>
           </>
         )}

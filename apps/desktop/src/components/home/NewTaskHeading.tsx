@@ -1,5 +1,6 @@
 import CarbonIcon from "@/components/CarbonIcon";
 import ProjectSelector from "@/components/composer/ProjectSelector";
+import { groupFor } from "@/lib/projectMachines";
 import type { ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
@@ -24,7 +25,7 @@ export default function NewTaskHeading({
       <h1 className="text-[calc(1.375rem*var(--ui-scale,1))] leading-tight font-normal tracking-[-0.01em] text-foreground">
         {/* Checked against the list, not just set: with no projects the selector
             draws its toolbar button, which has no place inside a sentence. */}
-        {projectPath && projects.some((p) => p.path === projectPath) ? (
+        {projectPath && groupFor(projects, projectPath) ? (
           <>
             What should we build in{" "}
             <ProjectSelector
