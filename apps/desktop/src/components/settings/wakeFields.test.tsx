@@ -105,6 +105,8 @@ afterEach(async () => {
 
 describe("the row's wake editor", () => {
   const open = async () => {
+    // Alpha is off-line with nothing to fix, so the page opens on This Mac.
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-pick="Alpha"]')!.click());
     await act(async () => button("Edit").click());
     return wakeInputs()[0];
   };

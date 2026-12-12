@@ -114,3 +114,6 @@ export { DotsOutline18 } from "./DotsOutline18";
 export { ArrowDownOutline18 } from "./ArrowDownOutline18";
 export { Thread } from "./Thread";
 export { MsgWriting } from "./MsgWriting";
+export { LaptopGlyph18 } from "./LaptopGlyph18";
+export { LaptopOutline18 } from "./LaptopOutline18";
+export { ServerOutline18 } from "./ServerOutline18";

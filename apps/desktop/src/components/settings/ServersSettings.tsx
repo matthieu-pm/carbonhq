@@ -1,20 +1,26 @@
 import { IS_MAC, LOCAL_MACHINE, LOCAL_MACHINE_LOWER } from "@/lib/platform";
-import { GlobeOff } from "lucide-react";
-import { ArrowRotateClockwiseOutline18, CheckOutline18, CircleArrowUpOutline18, CopyOutline18, DotsOutline18, GlobeOutline18, PlusOutline18, QrcodeOutline18 } from "@/components/icons/nucleo";
-import { Children, useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import {
+  ArrowLeftOutline18,
+  ArrowRotateClockwiseOutline18,
+  CheckOutline18,
+  CircleArrowUpOutline18,
+  CopyOutline18,
+  LaptopGlyph18,
+  LaptopOutline18,
+  PlusOutline18,
+  QrcodeOutline18,
+  ServerGlyph18,
+  ServerOutline18,
+} from "@/components/icons/nucleo";
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type ComponentType, type FormEvent, type ReactNode } from "react";
 
+import Segmented from "@/components/Segmented";
 import CommandChip from "@/components/settings/CommandChip";
 import { CancelOrConfirm } from "@/components/settings/InRowConfirm";
 import SettingsHeaderAction from "@/components/settings/headerAction";
 import ServerSetupDialog from "@/components/settings/ServerSetupDialog";
 import { SpaceNameField } from "@/components/settings/SpacesSettings";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -29,38 +35,112 @@ import { useCopied } from "@/hooks/useCopied";
 import { useLocalServer, useServers } from "@/lib/servers";
 import { invoke, listen, LOCAL } from "@/lib/transport";
 import { cn } from "@/lib/utils";
-import { pasteProblem, serverDetail, STAGE_LABELS, wakeFailureOf, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
-import type { Failure, Fix, RemoteAccess, ServerInfo, ServerStatus, Stage } from "@/types/events";
+import { pasteProblem, STAGE_LABELS, wakeFailureOf, WAKE_HINT, WAKE_PLACEHOLDER, wakeToSave } from "@/lib/wake";
+import type { Failure, Fix, RemoteAccess, ServerInfo, Stage } from "@/types/events";
 
 type TrustHost = Extract<Fix, { kind: "trust_host" }>;
 
-/// The rail's colours, as the Accounts tab spends them: green for reachable,
-/// yellow for still trying — pulsing while a wake runs — grey for not.
-function StatusDot({ status }: { status: ServerStatus }) {
+/// What a machine's mark says: green answers, yellow is still trying, red
+/// needs the reader, grey is switched off.
+type Tone = "ok" | "busy" | "bad" | "off";
+
+/// A machine's status in a word or two, for its row and its pane's subtitle.
+/// The full sentence, where there is one, is the pane's callout.
+function statusOf(server: ServerInfo): { label: string; tone: Tone } {
+  if (!server.on) return { label: "Off", tone: "off" };
+  if (server.status === "waking") return { label: "Waking…", tone: "busy" };
+  if (server.status === "connecting") return { label: server.stage ? STAGE_LABELS[server.stage] : "Connecting…", tone: "busy" };
+  if (server.status === "disconnected") {
+    const label =
+      server.fix?.kind === "trust_host" ? "Needs your OK"
+      : server.fix?.kind === "install" ? "Needs setting up"
+      : server.fix?.kind === "new_address" ? "Needs a new address"
+      : "Can't connect";
+    return { label, tone: "bad" };
+  }
+  if (server.restarting) return { label: "Restarts when idle", tone: "ok" };
+  if (server.latest) return { label: "Update available", tone: "ok" };
+  return { label: "Connected", tone: "ok" };
+}
+
+/// The machine the page opens on: the first that is failing, then the first
+/// with an update out, else This Mac. Something wrong is why most people come.
+function firstPick(servers: ServerInfo[]): string {
+  const failing = servers.find((s) => s.on && s.status === "disconnected" && (s.error || s.fix));
+  const behind = servers.find((s) => s.on && s.status === "connected" && s.latest);
+  return failing?.id ?? behind?.id ?? LOCAL;
+}
+
+/// A raised surface's edge as a shadow ring rather than a border: lift in
+/// light, one white ring in dark where layered depth is invisible. The lines
+/// dividing the list from the pane stay borders, since they divide.
+const SURFACE =
+  "bg-card shadow-[0_0_0_1px_oklch(0_0_0/0.06),0_1px_2px_-1px_oklch(0_0_0/0.06),0_2px_4px_0_oklch(0_0_0/0.04)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]";
+
+/// What turns up in place — a failure, the remote access strip — fades in 4px
+/// from above; exits are instant. Reduced motion keeps the fade alone.
+const ENTER =
+  "transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] starting:-translate-y-1 starting:opacity-0 motion-reduce:starting:translate-y-0";
+
+/// `ENTER` once the caller has painted, never before: what is on screen when a
+/// pane mounts — opening the page, picking another machine — starts settled.
+/// A class added to an element already drawn never fires `@starting-style`.
+function useEnter(): string {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => setSettled(true), []);
+  return settled ? ENTER : "";
+}
+
+/// One icon swapping for another in place: both stay mounted and cross-fade,
+/// so the swap runs both ways with no motion library.
+const SWAP = "transition-[opacity,filter,scale] duration-300 ease-[cubic-bezier(0.2,0,0,1)]";
+const SHOWN = "scale-100 opacity-100 blur-0";
+const HIDDEN = "scale-[0.25] opacity-0 blur-[4px]";
+
+function Dot({ tone, className }: { tone: Tone; className?: string }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "size-1.5 shrink-0 rounded-full",
-        status === "connected" && "bg-accent-add",
-        status === "connecting" && "bg-accent-command",
-        status === "waking" && "animate-pulse bg-accent-command",
-        status === "disconnected" && "bg-muted-foreground/40",
+        "size-1.5 shrink-0 rounded-full transition-[background-color] duration-150 ease-out",
+        tone === "ok" && "bg-accent-add",
+        tone === "busy" && "animate-pulse bg-accent-command",
+        tone === "bad" && "bg-destructive",
+        tone === "off" && "bg-muted-foreground/40",
+        className,
       )}
     />
   );
 }
 
-/// Every Carbon server this app shows, This Mac first. A remote one's
-/// projects and sessions join the sidebar while it is connected and stay,
-/// dimmed, while it is not — its agents keep running there either way.
+/// Every Carbon server this app shows, This Mac first: a list of machines
+/// beside the picked one's settings, or under 520px the list alone with each
+/// machine's settings one step in. A remote one's projects and sessions join
+/// the sidebar while it is connected and stay, dimmed, while it is not — its
+/// agents keep running there either way.
 export default function ServersSettings() {
   const servers = useServers();
+  const local = useLocalServer();
   const [adding, setAdding] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // `null` until the reader picks or the list first arrives, so the page can
+  // open on whichever machine needs them once it knows.
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => {
+    if (picked === null && servers.length) setPicked(firstPick(servers));
+  }, [picked, servers]);
+  // A removed machine falls back to This Mac rather than an empty pane.
+  const current = servers.find((s) => s.id === picked) ?? null;
+  const pickedId = current?.id ?? LOCAL;
+  // Only narrow does anything with this: the pane takes the list's place.
+  const [drilled, setDrilled] = useState(false);
+  const [focusTo, setFocusTo] = useState<"pane" | "list" | null>(null);
+  const split = useRef<HTMLDivElement>(null);
+  const nav = useRef<HTMLElement>(null);
+
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   // One wake editor at a time, stamped per opening: a save closes only the
-  // opening it came from, never a later one on the same row.
+  // opening it came from, never a later one on the same machine.
   const [wakeEditing, setWakeEditing] = useState<{ id: string; opening: number } | null>(null);
   const openings = useRef(0);
   const [updates, setUpdates] = useState<Record<string, UpdateState>>({});
@@ -76,9 +156,9 @@ export default function ServersSettings() {
       })
       .catch((e) => patchUpdate(id, { checking: false, said: String(e) }));
   };
-  // The host-key question for a saved row, whose loop parked on it.
+  // The host-key question for a saved machine, whose loop parked on it.
   const [trusting, setTrusting] = useState<{ server: ServerInfo; fix: TrustHost } | null>(null);
-  // A server with no Carbon on it, being set up: from its row, or from Add.
+  // A server with no Carbon on it, being set up: from its pane, or from Add.
   const [installing, setInstalling] = useState<{
     line: string;
     name: string;
@@ -86,7 +166,7 @@ export default function ServersSettings() {
   } | null>(null);
   const editing = useRef(wakeEditing);
   editing.current = wakeEditing;
-  // A save that failed after its editor was dismissed, kept on the row since
+  // A save that failed after its editor was dismissed, kept in the pane since
   // the field that would have shown it is gone.
   const [wakeFailed, setWakeFailed] = useState<Record<string, string>>({});
   const forgetWakeFailure = (id: string) =>
@@ -94,17 +174,34 @@ export default function ServersSettings() {
       const { [id]: _, ...rest } = failed;
       return rest;
     });
-  // The row whose editor just closed, so focus goes back to it rather than
-  // falling to the body.
+  // The machine whose editor just closed, so focus goes back to its Edit or
+  // Add rather than falling to the body.
   const [refocus, setRefocus] = useState<string | null>(null);
-  const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!refocus) return;
-    const at = (attr: string) => list.current?.querySelector<HTMLElement>(`[${attr}=${JSON.stringify(refocus)}]`);
-    // Edit is gone once the command is cleared; the row's menu is still there.
-    (at("data-wake-edit") ?? at("data-server-menu"))?.focus();
+    split.current?.querySelector<HTMLElement>(`[data-wake-edit=${JSON.stringify(refocus)}]`)?.focus();
     setRefocus(null);
   }, [refocus]);
+
+  // Drilling in hides the list under 520px, taking focus with it, so focus
+  // follows to the pane's heading — and back to the machine's row on Back.
+  // Wide, the list stays put and so does focus.
+  useEffect(() => {
+    if (!focusTo) return;
+    setFocusTo(null);
+    if (focusTo === "pane" && nav.current?.checkVisibility?.() === false) {
+      split.current?.querySelector<HTMLElement>("[data-pane-heading]")?.focus();
+    }
+    if (focusTo === "list") split.current?.querySelector<HTMLElement>(`[data-pick=${JSON.stringify(pickedId)}]`)?.focus();
+  }, [focusTo, pickedId]);
+
+  const pick = (id: string) => {
+    setPicked(id);
+    setRenaming(null);
+    setRemoving(null);
+    setDrilled(true);
+    setFocusTo("pane");
+  };
 
   const openWake = (id: string) => {
     forgetWakeFailure(id);
@@ -121,7 +218,7 @@ export default function ServersSettings() {
     try {
       await invoke("set_server_wake", { id, wake }, LOCAL);
     } catch (err) {
-      // The field shows it while open; dismissed, the row does.
+      // The field shows it while open; dismissed, the pane does.
       if (editing.current?.opening === opening) throw err;
       setWakeFailed((failed) => ({ ...failed, [id]: `Couldn't save the wake command: ${String(err)}` }));
       return;
@@ -130,105 +227,133 @@ export default function ServersSettings() {
     closeWake(opening);
   };
 
+  const localTone: Tone = local?.status === "disconnected" ? "bad" : local?.status === "connecting" ? "busy" : "ok";
+
   return (
     <>
       <SettingsHeaderAction>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
-          <PlusOutline18 className="size-3.5" />
+          <PlusOutline18 data-icon="inline-start" className="size-3.5" />
           Add server
         </Button>
       </SettingsHeaderAction>
 
-      <div ref={list} className="flex flex-col">
-        <ThisMacRow />
-        {servers.map((server) => (
-          // The row stays laid out under the field, hidden, so renaming moves
-          // nothing: the row is as tall as its detail and fix make it, which a
-          // one-line field in its place was not.
-          <div key={server.id} className="relative">
-            {renaming === server.id && (
-              <div className="absolute inset-0 z-10 flex flex-col justify-center">
-                <SpaceNameField
-                  label={`Rename ${server.name}`}
-                  initial={server.named ? server.name : ""}
-                  action="Save"
-                  placeholder={server.ssh ?? server.url}
-                  allowEmpty
-                  onCancel={() => setRenaming(null)}
-                  onCommit={(name) => {
-                    setRenaming(null);
-                    void invoke("rename_server", { id: server.id, name }, LOCAL).catch(console.error);
-                  }}
-                />
-              </div>
-            )}
-            <Row
-            id={server.id}
-            hidden={renaming === server.id}
-            name={server.name}
-            detail={serverDetail(server)}
-            failed={!!wakeFailureOf(server)}
-            status={server.status}
-            fix={server.fix}
-            onTrust={(fix) => setTrusting({ server, fix })}
-            onNewAddress={(url) => invoke("set_server_address", { id: server.id, url: splitConnectLine(url).url }, LOCAL)}
-            on={server.on}
-            onToggle={(on) => void invoke("set_server_on", { id: server.id, on }, LOCAL).catch(console.error)}
-            onRetry={
-              !server.on || server.status !== "disconnected"
-                ? undefined
-                : server.fix?.kind === "install"
-                  ? () =>
-                      setInstalling({
-                        line: server.ssh!,
-                        name: server.name,
-                        connect: async () => {
-                          await invoke("set_server_on", { id: server.id, on: true }, LOCAL);
-                          return server.id;
-                        },
-                      })
-                  : () => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error)
-            }
-            onRename={() => {
-              setConfirming(null);
-              setRenaming(server.id);
-            }}
-            onWake={() => {
-              setConfirming(null);
-              openWake(server.id);
-            }}
-            hasWake={!!server.wake}
-            beta={server.beta}
-            onBeta={(beta) => void invoke("set_server_beta", { id: server.id, beta }, LOCAL).catch(console.error)}
-            confirming={confirming === server.id}
-            onRemove={() => setConfirming(server.id)}
-            onCancel={() => setConfirming(null)}
-            onConfirm={() => {
-              setConfirming(null);
-              void invoke("remove_server", { id: server.id }, LOCAL).catch(console.error);
-            }}
-            onCheckUpdate={server.status === "connected" ? () => checkUpdate(server.id) : undefined}
+      {/* A container query, not a media query: the page's width is the window
+          less the rail and the section list, which a viewport size can't say. */}
+      <div className="@container">
+        <div
+          ref={split}
+          data-drilled={drilled}
+          className={cn(
+            "group/split grid overflow-hidden rounded-xl",
+            SURFACE,
+            "@min-[520px]:min-h-110 @min-[520px]:grid-cols-[12.5rem_minmax(0,1fr)]",
+          )}
+        >
+          <nav
+            ref={nav}
+            aria-label="Servers"
+            className="flex min-w-0 flex-col gap-0.5 p-1.5 @min-[520px]:border-r @min-[520px]:border-border/60 @max-[520px]:group-data-[drilled=true]/split:hidden"
           >
-            {wakeEditing?.id === server.id ? (
-              <WakeField
-                initial={server.wake}
-                onSave={saveWake(server.id, wakeEditing.opening)}
-                onCancel={() => closeWake(wakeEditing.opening)}
-              />
-            ) : (
-              server.wake && <WakeLine id={server.id} wake={server.wake} onEdit={() => openWake(server.id)} />
-            )}
-            {wakeFailed[server.id] && (
-              <p role="alert" className="text-ui whitespace-pre-line text-destructive">
-                {wakeFailed[server.id]}
+            <Pick
+              id={LOCAL}
+              active={pickedId === LOCAL}
+              onClick={() => pick(LOCAL)}
+              outline={LaptopOutline18}
+              glyph={LaptopGlyph18}
+              tone={localTone}
+              name={LOCAL_MACHINE}
+              note={local?.status === "disconnected" ? "Not running" : local?.status === "connecting" ? "Starting…" : "Running"}
+            />
+            {servers.length > 0 && <span className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">Remote</span>}
+            {servers.map((s) => {
+              const status = statusOf(s);
+              return (
+                <Pick
+                  key={s.id}
+                  id={s.id}
+                  active={pickedId === s.id}
+                  onClick={() => pick(s.id)}
+                  outline={ServerOutline18}
+                  glyph={ServerGlyph18}
+                  tone={status.tone}
+                  name={s.name}
+                  note={status.label}
+                  noteClass={status.tone === "bad" ? "text-destructive" : s.latest && s.status === "connected" && !s.restarting ? "text-accent-update" : undefined}
+                />
+              );
+            })}
+            {servers.length === 0 && (
+              <p className="px-2 pt-3 text-ui text-muted-foreground">
+                Add a machine you can SSH into, or another Mac with remote access on, to run sessions there.
               </p>
             )}
-            {showsUpdate(server, updates[server.id] ?? {}) && (
-              <UpdateLine server={server} state={updates[server.id] ?? {}} onChange={(next) => patchUpdate(server.id, next)} />
+          </nav>
+
+          <div className="min-w-0 p-4 @max-[520px]:group-data-[drilled=false]/split:hidden">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-mt-1 mb-2 -ml-2 text-muted-foreground @min-[520px]:hidden"
+              onClick={() => {
+                setDrilled(false);
+                setFocusTo("list");
+              }}
+            >
+              <ArrowLeftOutline18 data-icon="inline-start" className="size-3.5" />
+              Servers
+            </Button>
+            {current ? (
+              <ServerPane
+                key={current.id}
+                server={current}
+                renaming={renaming === current.id}
+                onRename={() => setRenaming(current.id)}
+                onRenamed={(name) => {
+                  setRenaming(null);
+                  if (name !== null) void invoke("rename_server", { id: current.id, name }, LOCAL).catch(console.error);
+                }}
+                onTrust={(fix) => setTrusting({ server: current, fix })}
+                onInstall={() =>
+                  setInstalling({
+                    line: current.ssh!,
+                    name: current.name,
+                    connect: async () => {
+                      await invoke("set_server_on", { id: current.id, on: true }, LOCAL);
+                      return current.id;
+                    },
+                  })
+                }
+                wake={
+                  wakeEditing?.id === current.id ? (
+                    <WakeField
+                      initial={current.wake}
+                      onSave={saveWake(current.id, wakeEditing.opening)}
+                      onCancel={() => closeWake(wakeEditing.opening)}
+                    />
+                  ) : null
+                }
+                onEditWake={() => openWake(current.id)}
+                wakeFailed={wakeFailed[current.id]}
+                update={updates[current.id] ?? {}}
+                onUpdate={(next) => patchUpdate(current.id, next)}
+                onCheckUpdate={() => checkUpdate(current.id)}
+                removing={removing === current.id}
+                onRemove={() => setRemoving(current.id)}
+                onKeep={() => setRemoving(null)}
+                onRemoved={() => {
+                  setRemoving(null);
+                  setPicked(LOCAL);
+                  setDrilled(false);
+                  setFocusTo("list");
+                  void invoke("remove_server", { id: current.id }, LOCAL).catch(console.error);
+                }}
+              />
+            ) : (
+              <MacPane key={LOCAL} />
             )}
-          </Row>
           </div>
-        ))}
+        </div>
       </div>
 
       <AddServerDialog
@@ -261,30 +386,304 @@ export default function ServersSettings() {
   );
 }
 
-/// Where one server's update has got to on this page, held by the list: a
-/// check started from the row's ⋯ answers on the line below it.
-type UpdateState = { checking?: boolean; busy?: boolean; asking?: boolean; said?: string };
-
-/// Whether a server's row draws its update line at all, so a row with
-/// nothing to say keeps its height.
-function showsUpdate(server: ServerInfo, state: UpdateState): boolean {
-  if (state.checking || state.said) return true;
-  return server.status === "connected" && (server.restarting || server.latest !== null);
+/// One machine in the list: its mark, its name and its status in words.
+function Pick({
+  id,
+  active,
+  onClick,
+  outline: Outline,
+  glyph: Glyph,
+  tone,
+  name,
+  note,
+  noteClass,
+}: {
+  id: string;
+  active: boolean;
+  onClick: () => void;
+  outline: ComponentType<{ className?: string }>;
+  glyph: ComponentType<{ className?: string }>;
+  tone: Tone;
+  name: string;
+  note: string;
+  noteClass?: string;
+}) {
+  return (
+    <button
+      type="button"
+      data-pick={id}
+      aria-current={active || undefined}
+      onClick={onClick}
+      // rounded-md: the card's 14px less the list's 6px inset, so the picked
+      // row sits concentric in the corner. Background only, at hover speed:
+      // the list is walked often, and the pane switches with no transition.
+      className={cn(
+        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-[background-color] duration-100 ease-out focus-visible:ring-3 focus-visible:ring-ring/50",
+        active ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
+      )}
+    >
+      <span
+        className={cn(
+          "relative flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-well transition-[color] duration-150 ease-out",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
+      >
+        {/* Outline at rest, filled when picked: one state pair, cross-faded. */}
+        <span className="relative flex size-3.5">
+          <Glyph className={cn("absolute inset-0 size-3.5", SWAP, active ? SHOWN : HIDDEN)} />
+          <Outline className={cn("size-3.5", SWAP, active ? HIDDEN : SHOWN)} />
+        </span>
+        <Dot tone={tone} className="absolute -right-0.5 -bottom-0.5 ring-2 ring-card" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-ui font-medium">{name}</span>
+        <span className={cn("truncate text-xs text-muted-foreground", noteClass)}>{note}</span>
+      </span>
+    </button>
+  );
 }
 
-/// A remote server's update, on its own line under the row: offered while a
-/// newer release is out on its channel, then Restart now once the new one
-/// landed and the server waits on its agents.
+function PaneHeader({ title, subtitle, trailing }: { title: ReactNode; subtitle: ReactNode; trailing?: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3 pb-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {title}
+        <div className="text-ui text-muted-foreground">{subtitle}</div>
+      </div>
+      {trailing}
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1 pb-5">
+      <h4 className="pb-1 text-xs font-medium text-muted-foreground">{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+/// A label over a value, the way the pane lists facts.
+function Fact({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="flex min-h-8 items-center gap-3">
+      <span className="w-28 shrink-0 text-ui text-muted-foreground">{label}</span>
+      <div className="flex min-w-0 flex-1 text-ui">{children}</div>
+      {action}
+    </div>
+  );
+}
+
+const HEADING = "truncate text-base font-medium outline-none";
+
+/// A remote machine's settings: the switch beside its name, what is wrong and
+/// its fix, how it is reached and woken, its release, and Remove.
+function ServerPane({
+  server,
+  renaming,
+  onRename,
+  onRenamed,
+  onTrust,
+  onInstall,
+  wake,
+  onEditWake,
+  wakeFailed,
+  update,
+  onUpdate,
+  onCheckUpdate,
+  removing,
+  onRemove,
+  onKeep,
+  onRemoved,
+}: {
+  server: ServerInfo;
+  renaming: boolean;
+  onRename: () => void;
+  /// The name to save, or `null` for a cancelled edit.
+  onRenamed: (name: string | null) => void;
+  onTrust: (fix: TrustHost) => void;
+  onInstall: () => void;
+  /// The open wake editor, when this machine's is open.
+  wake: ReactNode;
+  onEditWake: () => void;
+  wakeFailed?: string;
+  update: UpdateState;
+  onUpdate: (next: UpdateState) => void;
+  onCheckUpdate: () => void;
+  removing: boolean;
+  onRemove: () => void;
+  onKeep: () => void;
+  onRemoved: () => void;
+}) {
+  const enter = useEnter();
+  const status = statusOf(server);
+  const failed = server.on && server.status === "disconnected" && (server.error || server.fix);
+  const wakeFailure = wakeFailureOf(server);
+  const address = server.ssh ?? server.url;
+  const retry = () => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error);
+
+  return (
+    <>
+      {renaming ? (
+        <div className="pb-4">
+          <SpaceNameField
+            label={`Rename ${server.name}`}
+            initial={server.named ? server.name : ""}
+            action="Save"
+            placeholder={address}
+            allowEmpty
+            onCancel={() => onRenamed(null)}
+            onCommit={onRenamed}
+          />
+        </div>
+      ) : (
+        <PaneHeader
+          title={
+            // The name is the rename control: a heading the reader can click,
+            // with the focus Back and a drill-in hand it.
+            <h3 className="flex min-w-0">
+              <button
+                type="button"
+                data-pane-heading
+                aria-label={`Rename ${server.name}`}
+                onClick={onRename}
+                className={cn(HEADING, "cursor-text rounded-sm text-left decoration-border underline-offset-4 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50")}
+              >
+                {server.name}
+              </button>
+            </h3>
+          }
+          subtitle={
+            <span className={cn(status.tone === "bad" ? "text-destructive" : status.tone === "ok" && "text-foreground")}>
+              <span className="sr-only">Status: </span>
+              {status.label}
+            </span>
+          }
+          trailing={
+            <Switch
+              aria-label={`Connect to ${server.name}`}
+              checked={server.on}
+              onCheckedChange={(on) => void invoke("set_server_on", { id: server.id, on }, LOCAL).catch(console.error)}
+            />
+          }
+        />
+      )}
+
+      {failed && (
+        <div
+          role="status"
+          className={cn("mb-5 flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/6 px-3 py-2.5 text-ui text-destructive", enter)}
+        >
+          {server.error && <p className={cn(wakeFailure && "whitespace-pre-line")}>{server.error}</p>}
+          {server.fix?.kind === "copy" && <CommandChip command={server.fix.command} />}
+          {server.fix?.kind === "trust_host" && (
+            <Button variant="secondary" size="sm" onClick={() => onTrust(server.fix as TrustHost)}>
+              Check the host key
+            </Button>
+          )}
+          {server.fix?.kind === "install" && server.ssh && (
+            <Button variant="secondary" size="sm" onClick={onInstall}>
+              Set up Carbon there
+            </Button>
+          )}
+          {server.fix?.kind === "new_address" && (
+            <div className="w-full">
+              <NewAddressField onSave={(url) => invoke("set_server_address", { id: server.id, url: splitConnectLine(url).url }, LOCAL)} />
+            </div>
+          )}
+          {(!server.fix || server.fix.kind === "copy") && (
+            // A ghost button lines its label up with the sentence above it.
+            <Button variant="ghost" size="sm" className="-ml-2.5 text-destructive hover:text-destructive" onClick={retry}>
+              Try again
+            </Button>
+          )}
+        </div>
+      )}
+
+      <Section title="Connection">
+        <Fact label={server.ssh ? "Login" : "Address"}>
+          <code className="truncate font-mono text-code text-foreground" title={address}>{address}</code>
+        </Fact>
+        {wake ? (
+          <div className="py-1">{wake}</div>
+        ) : (
+          <Fact
+            label="Wake command"
+            action={
+              <Button variant="ghost" size="xs" onClick={onEditWake} data-wake-edit={server.id}>
+                {server.wake ? "Edit" : "Add"}
+              </Button>
+            }
+          >
+            {server.wake ? (
+              <code className="truncate font-mono text-code text-foreground" title={server.wake}>{server.wake}</code>
+            ) : (
+              <span className="text-muted-foreground">None</span>
+            )}
+          </Fact>
+        )}
+        {wakeFailed && (
+          <p role="alert" className="text-ui whitespace-pre-line text-destructive">
+            {wakeFailed}
+          </p>
+        )}
+      </Section>
+
+      <Section title="Release">
+        <Fact
+          label="Channel"
+          action={
+            <Segmented
+              label="Release channel"
+              value={server.beta ? "beta" : "stable"}
+              onPick={(v) => void invoke("set_server_beta", { id: server.id, beta: v === "beta" }, LOCAL).catch(console.error)}
+              options={[
+                { value: "stable", label: "Stable" },
+                { value: "beta", label: "Beta" },
+              ]}
+            />
+          }
+        >
+          <span className="truncate text-muted-foreground">{server.release ? `Runs v${server.release}` : "Not known yet"}</span>
+        </Fact>
+        {server.status === "connected" && <UpdateLine server={server} state={update} onChange={onUpdate} onCheck={onCheckUpdate} />}
+      </Section>
+
+      <div className="flex items-center gap-2 border-t border-border/60 pt-4">
+        <span className="min-w-0 flex-1 text-ui text-muted-foreground">Its agents keep running there.</span>
+        {removing ? (
+          // Asked in place, the transcription models' own reading: a modal is
+          // more than forgetting an address is worth.
+          <CancelOrConfirm verb="Remove" autoFocus onCancel={onKeep} onConfirm={onRemoved} />
+        ) : (
+          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove}>
+            Remove server
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/// Where one server's update has got to on this page, held by the page: a
+/// check answers in the pane, and survives switching to another machine.
+type UpdateState = { checking?: boolean; busy?: boolean; asking?: boolean; said?: string };
+
+/// A connected server's update, on one strip under its channel: a check and
+/// its answer, an offer while a newer release is out on its channel, then
+/// Restart now once the new one landed and the server waits on its agents.
 function UpdateLine({
   server,
   state,
   onChange,
+  onCheck,
 }: {
   server: ServerInfo;
   state: UpdateState;
   onChange: (next: UpdateState) => void;
+  onCheck: () => void;
 }) {
-  const connected = server.status === "connected";
   const update = () => {
     onChange({ busy: true, said: undefined });
     invoke<string>("update_server", { server: server.id }, LOCAL)
@@ -292,10 +691,11 @@ function UpdateLine({
       .catch((e) => onChange({ busy: false, said: String(e) }));
   };
 
-  // One line, the buttons' height, whatever it says: a check, its answer and
-  // the offer it finds all land in the same place, so the list never moves.
+  // One strip, the buttons' height, whatever it says: a check, its answer and
+  // the offer it finds all land in the same place, so the pane never moves.
   // A sentence of the reader's own action outranks the standing label.
-  const label = (fallback: string) => <span className="min-w-0 flex-1">{state.said ?? fallback}</span>;
+  const offering = server.restarting || !!server.latest;
+  const label = (fallback: ReactNode) => <span className="min-w-0 flex-1">{state.said ?? fallback}</span>;
   let line: ReactNode;
   if (state.checking) {
     line = (
@@ -304,7 +704,7 @@ function UpdateLine({
         {label("Checking for updates…")}
       </>
     );
-  } else if (connected && server.restarting) {
+  } else if (server.restarting) {
     line = (
       <>
         {label("Updated. Restarts once its agents finish.")}
@@ -322,16 +722,16 @@ function UpdateLine({
           </CancelOrConfirm>
         ) : (
           <Button variant="ghost" size="sm" onClick={() => onChange({ asking: true, said: undefined })}>
-            <ArrowRotateClockwiseOutline18 className="size-3.5" />
+            <ArrowRotateClockwiseOutline18 data-icon="inline-start" className="size-3.5" />
             Restart now
           </Button>
         )}
       </>
     );
-  } else if (connected && server.latest) {
+  } else if (server.latest) {
     line = (
       <>
-        {label(state.busy ? "Updating…" : `Update available · v${server.latest}`)}
+        {label(state.busy ? "Updating…" : `v${server.latest} is out.`)}
         <Button
           variant="ghost"
           size="sm"
@@ -343,26 +743,47 @@ function UpdateLine({
           Ignore
         </Button>
         <Button variant="secondary" size="sm" disabled={state.busy} onClick={update}>
-          {state.busy ? <Spinner className="size-3.5" /> : <CircleArrowUpOutline18 className="size-3.5" />}
+          {/* The spinner carries the icon's mark, so the label doesn't shift when it swaps in. */}
+          {state.busy ? (
+            <span data-icon="inline-start" className="flex"><Spinner className="size-3.5" /></span>
+          ) : (
+            <CircleArrowUpOutline18 data-icon="inline-start" className="size-3.5" />
+          )}
           Update
         </Button>
       </>
     );
   } else {
-    line = label("");
+    line = (
+      <>
+        {label(<span className="text-muted-foreground">Checked hourly.</span>)}
+        <Button variant="ghost" size="sm" onClick={onCheck}>
+          Check now
+        </Button>
+      </>
+    );
   }
 
-  return <div className="flex min-h-7 items-center gap-1.5 text-ui text-muted-foreground">{line}</div>;
+  return (
+    <div
+      className={cn(
+        "mt-1 flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui transition-[background-color] duration-150 ease-out",
+        offering ? "bg-accent-update/8" : "bg-surface-well/50",
+      )}
+    >
+      {line}
+    </div>
+  );
 }
 
-/// This Mac's background server, and its remote access: on, the server
-/// serves this Mac's sessions at a public address, the same across restarts,
-/// for another Mac's Add server. A button rather than a switch, since a switch on this row reads as
-/// turning the Mac off.
-function ThisMacRow() {
+/// This Mac's background server, and its remote access: on, the server serves
+/// this Mac's sessions at a public address, the same across restarts, for
+/// another Mac's Add server. A switch here, under its own heading: on the old
+/// row it read as turning the Mac off, which a labelled section no longer does.
+function MacPane() {
   const server = useLocalServer();
+  const enter = useEnter();
   const [remote, setRemote] = useState<RemoteAccess>({ on: false, address: null, error: null });
-  const [copied, copy] = useCopied<"address" | "token">();
 
   useEffect(() => {
     let live = true;
@@ -383,70 +804,88 @@ function ThisMacRow() {
   const setOn = (on: boolean) => void invoke("set_remote_access", { on }, LOCAL).catch(console.error);
   const starting = remote.on && !remote.address && !remote.error;
   const down = server?.status === "disconnected";
-  const detail = down ? (
-    (server.error ?? `The server on ${LOCAL_MACHINE_LOWER} is not running.`)
-  ) : !remote.on ? (
-    "Runs your sessions, with Carbon open or closed"
-  ) : starting ? (
-    <span className="inline-flex items-center gap-1.5">
-      <Spinner className="size-3" />
-      Starting remote access. The first time takes about 30 seconds.
-    </span>
-  ) : (
-    (remote.error ?? `Other ${IS_MAC ? "Macs" : "devices"} can reach it while ${LOCAL_MACHINE_LOWER} is awake, with Carbon open or closed.`)
-  );
 
   return (
-    <Row
-      name={LOCAL_MACHINE}
-      detail={detail}
-      status={server?.status ?? "connected"}
-      action={
-        remote.on ? (
-          <Button variant="secondary" size="sm" onClick={() => setOn(false)}>
-            <GlobeOff />
-            Stop remote access
-          </Button>
-        ) : (
-          <Button variant="secondary" size="sm" onClick={() => setOn(true)}>
-            <GlobeOutline18 />
-            Turn on remote access
-          </Button>
-        )
-      }
-    >
-      {remote.on && remote.address && (
-        // Both halves of Add server's form. The token is fetched on Copy alone
-        // and never held here.
-        <div className="flex h-8 w-full min-w-0 items-center rounded-md border border-border dark:border-input">
-          <code className="flex-1 truncate pl-3 font-mono text-code text-foreground">{remote.address}</code>
-          <CopyIcon label="Copy address" done={copied === "address"} onClick={() => void copy(remote.address!, "address")} />
-          <span aria-hidden className="h-full w-px bg-border dark:bg-input" />
-          <code className="w-28 shrink-0 truncate pl-3 font-mono text-code text-muted-foreground">••••••••••</code>
-          <CopyIcon
-            label="Copy token"
-            done={copied === "token"}
-            onClick={() =>
-              void invoke<string>("remote_access_token", {}, LOCAL)
-                .then((token) => copy(token, "token"))
-                .catch(console.error)
-            }
-          />
-          <span aria-hidden className="h-full w-px bg-border dark:bg-input" />
-          <PairButton />
+    <>
+      <PaneHeader
+        title={
+          <h3 data-pane-heading tabIndex={-1} className={HEADING}>
+            {LOCAL_MACHINE}
+          </h3>
+        }
+        subtitle={
+          down ? (
+            <span className="text-destructive">{server.error ?? `The server on ${LOCAL_MACHINE_LOWER} is not running.`}</span>
+          ) : (
+            "Runs your sessions, with Carbon open or closed."
+          )
+        }
+      />
+      <Section title="Remote access">
+        <div className="flex items-center gap-4 py-1">
+          <p className={cn("min-w-0 flex-1 text-ui", remote.error ? "text-destructive" : "text-muted-foreground")}>
+            {starting ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Spinner className="size-3" />
+                Starting remote access. The first time takes about 30 seconds.
+              </span>
+            ) : (
+              (remote.error ?? `Lets your other ${IS_MAC ? "Macs" : "devices"} and your iPhone reach ${LOCAL_MACHINE_LOWER}'s sessions while it is awake.`)
+            )}
+          </p>
+          <Switch aria-label="Remote access" checked={remote.on} onCheckedChange={setOn} />
         </div>
-      )}
-    </Row>
+        {remote.on && remote.address && (
+          <div className={cn("flex flex-col gap-1.5 pt-1", enter)}>
+            <RemoteStrip address={remote.address} />
+            <p className="text-ui text-muted-foreground">
+              Paste the address and token into Add server on another Mac, or scan the code from the iPhone.
+            </p>
+          </div>
+        )}
+      </Section>
+    </>
   );
 }
 
+/// Both halves of Add server's form, and the phone's QR. The token is fetched
+/// on Copy alone and never held here.
+function RemoteStrip({ address }: { address: string }) {
+  const [copied, copy] = useCopied<"address" | "token">();
+  return (
+    <div className="flex h-8 w-full min-w-0 items-center rounded-md border border-border dark:border-input">
+      <code className="flex-1 truncate pl-3 font-mono text-code text-foreground">{address}</code>
+      <CopyIcon label="Copy address" done={copied === "address"} onClick={() => void copy(address, "address")} />
+      <span aria-hidden className="h-full w-px bg-border dark:bg-input" />
+      <code className="w-24 shrink-0 truncate pl-3 font-mono text-code text-muted-foreground">••••••••••</code>
+      <CopyIcon
+        label="Copy token"
+        done={copied === "token"}
+        onClick={() =>
+          void invoke<string>("remote_access_token", {}, LOCAL)
+            .then((token) => copy(token, "token"))
+            .catch(console.error)
+        }
+      />
+      <span aria-hidden className="h-full w-px bg-border dark:bg-input" />
+      <PairButton />
+    </div>
+  );
+}
+
+// 4px: the strip's 8px less its 3px inset and 1px border, so the end button's
+// hover hugs the strip's corner.
 const STRIP_ICON =
-  "mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
+  "mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground outline-none transition-[scale,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-safe:active:scale-[0.96]";
 
 function CopyIcon({ label, done, onClick }: { label: string; done: boolean; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} className={STRIP_ICON}>
-      {done ? <CheckOutline18 className="size-3.5" /> : <CopyOutline18 className="size-3.5" />}
+    <button type="button" aria-label={done ? `${label.replace("Copy ", "")} copied` : label} onClick={onClick} className={STRIP_ICON}>
+      {/* Both glyphs stay mounted and cross-fade, so the check eases in and back out. */}
+      <span className="relative flex size-3.5">
+        <CheckOutline18 aria-hidden className={cn("absolute inset-0 size-3.5", SWAP, done ? SHOWN : HIDDEN)} />
+        <CopyOutline18 aria-hidden className={cn("size-3.5", SWAP, done ? HIDDEN : SHOWN)} />
+      </span>
     </button>
   );
 }
@@ -504,173 +943,6 @@ function PairButton() {
         </DialogContent>
       </Dialog>
     </>
-  );
-}
-
-function Row({
-  id,
-  hidden = false,
-  name,
-  detail,
-  failed = false,
-  status,
-  fix = null,
-  onTrust,
-  onNewAddress,
-  children,
-  action,
-  on,
-  onToggle,
-  onRetry,
-  onRename,
-  onWake,
-  hasWake = false,
-  beta = false,
-  onBeta,
-  onCheckUpdate,
-  confirming = false,
-  onRemove,
-  onCancel,
-  onConfirm,
-}: {
-  /// The server's id, marking its menu for focus to come back to.
-  id?: string;
-  /// Kept for its height while a field is drawn over it.
-  hidden?: boolean;
-  name: string;
-  detail: ReactNode;
-  /// The detail is a failed wake's message, which can run to several lines.
-  failed?: boolean;
-  status: ServerStatus;
-  fix?: Fix | null;
-  onTrust?: (fix: TrustHost) => void;
-  /// The tunnel's new address, for a row whose old one is gone.
-  onNewAddress?: (url: string) => Promise<void>;
-  /// Drawn under the detail.
-  children?: ReactNode;
-  /// A control of the row's own, beside the switch.
-  action?: ReactNode;
-  /// Absent for This Mac, which is the app itself and cannot be turned off.
-  on?: boolean;
-  onToggle?: (on: boolean) => void;
-  /// Present while a connect is not running, to start one now.
-  onRetry?: () => void;
-  onRename?: () => void;
-  /// Opens the wake command's field under the row.
-  onWake?: () => void;
-  hasWake?: boolean;
-  /// The server takes beta releases. Its own channel, never the app's.
-  beta?: boolean;
-  onBeta?: (beta: boolean) => void;
-  /// Present while connected: a check needs the server to know its release.
-  onCheckUpdate?: () => void;
-  confirming?: boolean;
-  onRemove?: () => void;
-  onCancel?: () => void;
-  onConfirm?: () => void;
-}) {
-  // Both items put focus somewhere new — the name field, the Remove question —
-  // and the menu handing it back to ⋯ as it closes would take it straight off.
-  const movedFocus = useRef(false);
-  const elsewhere = (then?: () => void) => () => {
-    movedFocus.current = true;
-    then?.();
-  };
-
-  return (
-    // Opacity, not `invisible`: visibility is inherited, and `Button`'s
-    // `transition-all` animates it, so the buttons lingered a beat after the
-    // rest of the row was gone. `inert` keeps them out of Tab meanwhile.
-    <div className={cn("flex flex-col gap-2 py-1.5", hidden && "opacity-0")} inert={hidden}>
-      <div className="flex min-h-7 items-center gap-3">
-        <StatusDot status={status} />
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="truncate text-ui font-medium">{name}</span>
-          <span className={cn("text-ui text-muted-foreground", failed && "whitespace-pre-line text-destructive")}>
-            <span className="sr-only">{status}. </span>
-            {detail}
-          </span>
-          {fix?.kind === "copy" && <CommandChip command={fix.command} />}
-          {fix?.kind === "trust_host" && (
-            <Button variant="secondary" size="sm" className="self-start" onClick={() => onTrust?.(fix)}>
-              Check the host key
-            </Button>
-          )}
-          {fix?.kind === "new_address" && onNewAddress && <NewAddressField onSave={onNewAddress} />}
-        </div>
-        {confirming ? (
-          // Asked in the row, the transcription models' own reading: a modal
-          // is more than forgetting an address is worth.
-          <CancelOrConfirm verb="Remove" onConfirm={onConfirm!} onCancel={onCancel!} autoFocus />
-        ) : (
-          (onToggle || onRemove || action) && (
-            <div className="flex items-center gap-1.5">
-              {onRetry && (
-                <Button variant="ghost" size="sm" onClick={onRetry}>
-                  Try again
-                </Button>
-              )}
-              {action}
-              {/* The Accounts rows' ⋯: the switch is what a row is for, and the
-                  items that change the row itself wait beside it. */}
-              {onRemove && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" aria-label={`${name} options`} data-server-menu={id}>
-                      <DotsOutline18 className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    className="min-w-36"
-                    onCloseAutoFocus={(e) => {
-                      if (movedFocus.current) e.preventDefault();
-                      movedFocus.current = false;
-                    }}
-                  >
-                    {onRename && <DropdownMenuItem onSelect={elsewhere(onRename)}>Rename</DropdownMenuItem>}
-                    {onWake && (
-                      <DropdownMenuItem onSelect={elsewhere(onWake)}>
-                        {hasWake ? "Edit wake command" : "Add wake command"}
-                      </DropdownMenuItem>
-                    )}
-                    {onCheckUpdate && <DropdownMenuItem onSelect={onCheckUpdate}>Check for updates</DropdownMenuItem>}
-                    {onBeta && (
-                      <DropdownMenuItem onSelect={() => onBeta(!beta)}>
-                        {beta ? "Leave beta" : "Join beta"}
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem variant="destructive" onSelect={elsewhere(onRemove)}>
-                      Remove
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              {onToggle && (
-                <Switch aria-label={`Connect to ${name}`} checked={on} onCheckedChange={onToggle} />
-              )}
-            </div>
-          )
-        )}
-      </div>
-      {/* Under the whole row, not the text column, so the buttons stay level
-          with the name and the strip gets the row's width. Indented past the
-          dot. */}
-      {Children.toArray(children).length > 0 && <div className="flex flex-col gap-2 pl-4.5">{children}</div>}
-    </div>
-  );
-}
-
-/// A saved wake command, under its machine's row.
-function WakeLine({ id, wake, onEdit }: { id: string; wake: string; onEdit: () => void }) {
-  return (
-    <div className="flex min-h-7 min-w-0 items-center gap-1.5 text-ui text-muted-foreground">
-      <span className="shrink-0">Wakes with</span>
-      <code className="min-w-0 truncate font-mono text-code text-foreground">{wake}</code>
-      <Button variant="ghost" size="sm" className="ml-auto shrink-0" onClick={onEdit} data-wake-edit={id}>
-        Edit
-      </Button>
-    </div>
   );
 }
 

@@ -47,7 +47,6 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let finishSave: () => void;
 let failSave: (why: string) => void;
-const edits = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Edit");
 const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Wake command"]');
 
 beforeEach(async () => {
@@ -71,9 +70,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+const editOf = (id: string) => host.querySelector<HTMLButtonElement>(`[data-wake-edit="${id}"]`);
+/// Picks a machine in the list, which puts its settings in the pane.
+const pick = async (id: string) => act(async () => host.querySelector<HTMLButtonElement>(`[data-pick="${id}"]`)!.click());
+
 /// Opens Alpha's editor and saves `printf alpha`, leaving the save pending.
 async function startAlphaSave() {
-  await act(async () => edits()[0].click());
+  await pick("Alpha");
+  await act(async () => editOf("Alpha")!.click());
   await act(async () => type(field()!, "printf alpha"));
   await act(async () => field()!.closest("form")!.requestSubmit());
   expect(setWake).toHaveBeenCalledWith({ id: "Alpha", wake: "printf alpha" });
@@ -88,8 +92,8 @@ it("locks the field while its own save runs", async () => {
 
 it("keeps Beta's unsaved edit when Alpha's earlier save finishes", async () => {
   await startAlphaSave();
-  // Alpha's row is the field now, so the one Edit left is Beta's.
-  await act(async () => edits()[0].click());
+  await pick("Beta");
+  await act(async () => editOf("Beta")!.click());
   await act(async () => type(field()!, "printf beta"));
   expect(field()?.value).toBe("printf beta");
   await act(async () => finishSave());
@@ -104,8 +108,7 @@ it("keeps Alpha's reopened editor when its dismissed save finishes", async () =>
   expect(cancel().disabled).toBe(false);
   await act(async () => field()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(field()).toBeNull();
-  // Alpha's Edit comes first again.
-  await act(async () => edits()[0].click());
+  await act(async () => editOf("Alpha")!.click());
   await act(async () => type(field()!, "printf again"));
   await act(async () => finishSave());
   expect(field()?.value).toBe("printf again");
@@ -114,10 +117,11 @@ it("keeps Alpha's reopened editor when its dismissed save finishes", async () =>
 
 it("keeps Alpha's editor opened after Beta's when its first save finishes", async () => {
   await startAlphaSave();
-  await act(async () => edits()[0].click());
+  await pick("Beta");
+  await act(async () => editOf("Beta")!.click());
   expect(field()?.value).toBe("printf old");
-  // Beta's row is the field now, so the one Edit left is Alpha's.
-  await act(async () => edits()[0].click());
+  await pick("Alpha");
+  await act(async () => editOf("Alpha")!.click());
   await act(async () => type(field()!, "printf alpha again"));
   await act(async () => finishSave());
   expect(field()?.value).toBe("printf alpha again");
@@ -128,28 +132,29 @@ const escape = () => field()!.dispatchEvent(new KeyboardEvent("keydown", { key: 
 const alerts = () => [...host.querySelectorAll('[role="alert"]')].map((el) => el.textContent).filter(Boolean);
 const FAILED = "Couldn't save the wake command: Alpha is not connected";
 
-it("keeps a dismissed save's failure on its row", async () => {
+it("keeps a dismissed save's failure in its pane", async () => {
   await startAlphaSave();
   await act(async () => escape());
   await act(async () => failSave("Alpha is not connected"));
   expect(field()).toBeNull();
   expect(alerts()).toEqual([FAILED]);
   // Opening the editor again is the retry, so the old failure goes.
-  await act(async () => edits()[0].click());
+  await act(async () => editOf("Alpha")!.click());
   expect(alerts()).toEqual([]);
 });
 
-it("shows Alpha's failed save on its row while Beta's editor is open", async () => {
+it("keeps Alpha's failed save for its pane while Beta's editor is open", async () => {
   await startAlphaSave();
-  await act(async () => edits()[0].click());
+  await pick("Beta");
+  await act(async () => editOf("Beta")!.click());
   await act(async () => failSave("Alpha is not connected"));
-  expect(alerts()).toEqual([FAILED]);
   expect(field()?.value).toBe("printf old");
+  expect(alerts()).toEqual([]);
+  await pick("Alpha");
+  expect(alerts()).toEqual([FAILED]);
 });
 
 describe("focus after the editor closes", () => {
-  const editOf = (id: string) => host.querySelector(`[data-wake-edit="${id}"]`);
-
   it("goes back to Edit after Save", async () => {
     await startAlphaSave();
     await act(async () => finishSave());
@@ -157,24 +162,26 @@ describe("focus after the editor closes", () => {
   });
 
   it("goes back to Edit after Escape and Cancel", async () => {
-    await act(async () => edits()[0].click());
+    await pick("Alpha");
+    await act(async () => editOf("Alpha")!.click());
     await act(async () => escape());
     expect(document.activeElement).toBe(editOf("Alpha"));
-    await act(async () => edits()[0].click());
+    await act(async () => editOf("Alpha")!.click());
     await act(async () => cancel().click());
     expect(document.activeElement).toBe(editOf("Alpha"));
   });
 
-  it("goes to the row's menu after Clear, since Edit is gone", async () => {
-    await act(async () => edits()[0].click());
+  it("goes to Add after Clear, which takes Edit's place", async () => {
+    await pick("Alpha");
+    await act(async () => editOf("Alpha")!.click());
     const clear = [...host.querySelectorAll("button")].find((b) => b.textContent === "Clear")!;
     await act(async () => clear.click());
     expect(setWake).toHaveBeenCalledWith({ id: "Alpha", wake: null });
     saved[0].wake = null;
     try {
       await act(async () => finishSave());
-      expect(editOf("Alpha")).toBeNull();
-      expect(document.activeElement?.getAttribute("aria-label")).toBe("Alpha options");
+      expect(editOf("Alpha")?.textContent).toBe("Add");
+      expect(document.activeElement).toBe(editOf("Alpha"));
     } finally {
       saved[0].wake = "printf old";
     }
