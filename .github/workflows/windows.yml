@@ -115,7 +115,13 @@ jobs:
         run: cargo build --release --locked --features cef --bin carbon-helper
       - name: Package per-user installer
         working-directory: apps/desktop
-        run: pnpm tauri bundle --features cef --bundles nsis --config src-tauri/windows/bundle.json --ci
+        run: |
+          $config = Get-Content src-tauri/windows/bundle.json -Raw | ConvertFrom-Json
+          $resources = $config.bundle.resources.psobject.Properties.Name
+          foreach ($file in @('target/release/CarbonDesktop.exe') + $resources) {
+            Get-Item -LiteralPath (Join-Path 'src-tauri' $file) -ErrorAction Stop
+          }
+          pnpm tauri bundle --features cef --bundles nsis --config src-tauri/windows/bundle.json --ci
       - name: Install, start, reconnect and uninstall
         working-directory: apps/desktop
         run: ./scripts/windows-smoke.ps1
