@@ -144,7 +144,8 @@ pub async fn init(
         .args(&launch.args)
         .envs(&launch.env)
         .env("PATH", path)
-        .env("CARBON_SESSION_ID", session_id);
+        .env("CARBON_SESSION_ID", session_id)
+        .envs(crate::worktree_setup::child_env(session_id).await);
     if let Some(endpoint) = crate::orchestration::child_endpoint() {
         command.env("CARBON_ENDPOINT", endpoint);
     }

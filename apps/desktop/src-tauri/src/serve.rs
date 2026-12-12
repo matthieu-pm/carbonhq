@@ -475,6 +475,7 @@ async fn sweep_browser_profiles() {
 /// What every server does before it listens: refuse a home another Carbon
 /// holds, reset what no child survived, and serve the orchestration socket.
 async fn start_core(sink: Sink) -> Result<PathBuf> {
+    crate::worktree_setup::install(sink.clone());
     crate::SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     // Two processes on one home reset each other's sessions at start, take
     // each other's socket and rewrite one index whole, each over the other.
@@ -516,6 +517,7 @@ async fn start_core(sink: Sink) -> Result<PathBuf> {
     }
     sweep_browser_profiles().await;
     crate::auto_continue::rearm(&sink).await;
+    crate::worktree_setup::recover().await;
     let page_sync_sink = sink.clone();
     tokio::spawn(async move {
         loop {
@@ -1648,6 +1650,7 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         set_session_flags(session_id: String, archived: Option<bool>, pinned: Option<bool>, hidden: Option<bool>, aside: Option<bool>) =>
             crate::set_session_flags(&session_id, archived, pinned, hidden, aside).await;
         rename_session(session_id: String, title: String) => crate::rename_session(session_id, title, sink).await;
+        rerun_worktree_setup(session_id: String) => crate::rerun_worktree_setup(&session_id).await;
         delete_session(session_id: String) => crate::delete_session(&session_id).await;
         fork_session(session_id: String, fork_id: String, worktree: bool) =>
             crate::fork_session(&session_id, &fork_id, worktree).await;

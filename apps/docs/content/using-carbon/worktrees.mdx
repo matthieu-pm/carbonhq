@@ -43,6 +43,44 @@ A new worktree starts from your remote's default branch, `origin/main` or whatev
 - **Claude Code** fetches first, so the base is the latest `origin/main`. If the fetch fails, it starts from your local `HEAD`.
 - **Codex, pi, fx and Grok** start from `origin/main` as your clone last fetched it; Carbon does not fetch. A repo with no remote starts from `HEAD`.
 
+## Set up every new worktree
+
+A new worktree holds only what git tracks: no installed dependencies, no `.env`. Put a `carbon.json` at your repository's root and Carbon prepares each new worktree for you.
+
+```json
+{
+  "worktree": {
+    "copy": [".env", "apps/web/.env.local"],
+    "setup": "pnpm install --frozen-lockfile",
+    "cleanup": "docker compose down"
+  }
+}
+```
+
+All three keys are optional.
+
+- **copy** lists files or folders, relative to the repository root, that Carbon copies from your main checkout into the new worktree. A path your main checkout lacks is skipped. A file already in the worktree is never overwritten.
+- **setup** is a command Carbon runs in the new worktree after copying, through your login shell.
+- **cleanup** is a command Carbon runs in the worktree when you settle the session, and before the worktree is deleted. It runs once per settle, and gets up to 2 minutes.
+
+Carbon reads `carbon.json` from your main checkout, so a change there applies to the next worktree without committing it first. Commit it to share it with everyone who works on the repository.
+
+Setup runs in the background, and the agent starts at once. The agent is told to run `carbon session setup --wait` before it installs dependencies, builds or runs tests, so it never races the install. Setup gets up to 30 minutes.
+
+Both commands run with these variables set:
+
+| | |
+|---|---|
+| `CARBON_PROJECT_ROOT` | Your main checkout |
+| `CARBON_WORKTREE_PATH` | The worktree |
+| `CARBON_SESSION_ID` | The session |
+
+### Follow it in the conversation
+
+A line near the top of the conversation shows **Setting up the worktree**, then **Set up the worktree** or **Worktree setup failed**. **Show output** opens the output's last lines, what was copied, and **Full log**. A failed setup opens on its own. **Run again** copies and runs setup again in the same worktree. Cleanup draws the same kind of line.
+
+From the command line, `carbon session setup` prints the state, `--wait` waits for it, and `--rerun` runs it again. See the CLI docs.
+
 ## Delete a worktree
 
 Nothing deletes worktrees on its own, so Carbon offers to whenever you are done with one. There are three ways.

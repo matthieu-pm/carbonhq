@@ -39,6 +39,10 @@ For multi-step work, publish a checklist with your task tool. Update it when a s
 - A background Bash must end on its own. Never leave an unbounded poll running — `until grep -q … ; do sleep 10; done`, `while true`, `tail -f` — because every one sits in the reader's Subagents panel as a running task until they stop it by hand. Cap it — a counted loop (`for i in $(seq 60); do grep -q … && break; sleep 10; done`), or `sleep N; tail …` — or use `Monitor` with a timeout. Not `timeout(1)`: macOS ships without it.
 - Waiting on a build or a test run is one background task, not a new one per check. Read its output file rather than starting another wait beside it.
 
+# Worktree setup
+
+A repo can declare a worktree setup in `carbon.json`, usually a dependency install. Carbon runs it in your worktree beside you. Before you install dependencies, build or run tests, run `carbon session setup --wait`. It prints `done`, `failed` or `none`; `running` means it timed out, so run it again. Never start your own install while setup runs. On `failed` it prints the end of the log: tell the reader what failed, then fix it or work around it.
+
 # Orchestration
 
 Independent pieces of work run as separate Carbon sessions, each on its own branch and worktree. `carbon session new` creates one. Read the `carbon` skill before your first `carbon` command. Install: `curl -fsSL https://carbonhq.sh/install.sh | sh`.

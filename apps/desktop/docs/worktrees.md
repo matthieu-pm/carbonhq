@@ -15,3 +15,25 @@ Order is load-bearing at both ends: unlock before remove because the lock refuse
 **Already-gone trees ask nothing** — disposition is read *before* deciding whether to ask. **Delete takes the tree with it, no second question**, folded into `SessionManager::delete` best-effort; a failed removal there orphans the tree, and `git worktree remove` by hand is the recovery.
 
 **Settle and delete both stop the session, and the stop is the whole process tree** (`SessionManager::settle`): the child, everything it started, and its browser tabs. `child.kill()` alone signals the agent's pid, so a `run_in_background` Bash or a dev server survived a delete under launchd. The descendants are read with `local_servers::descendants` and signalled **before** the child dies, straight off the walk: a dead parent's children are reparented and the walk loses them, and a pid held across the parent's shutdown could be another process's by the time it is signalled. Tabs close whatever the kill answered. A respawn keeps `kill` alone: the dev server should survive an effort change. Settle is refused mid-turn by the sidebar for this reason. The log and index entry stay, and unsettle resumes as any idle session does.
+
+# Worktree setup
+
+**A repo's `carbon.json` prepares every new worktree** ([worktree_setup.rs](../src-tauri/src/worktree_setup.rs), #468): `worktree.copy` brings ignored files over from the main checkout, `worktree.setup` runs after, `worktree.cleanup` runs on settle and before a tree is removed. Read from the **main checkout**, never the tree, because a `-w` tree does not exist when the decision is made, and a repo's config is the project's anyway.
+
+**The agent starts at once and waits on its own.** Setup is decided before the spawn (`prepare` writes `running`), so the first time the agent asks, the answer is already right. It asks with `carbon session setup --wait`, never by reading `$CARBON_SETUP_STATUS`: Claude Code refuses a command naming an environment variable inside a worktree, and `Bash(carbon:*)` is already allowed. The two variables still ride the child's environment for scripts and the other harnesses.
+
+**Status and logs live under `<home>/worktree-setup/<session>/`, never in the tree**, where the changes panel's `git add -A` snapshot would count them as the turn's work.
+
+**Started on drop, after the child holds its slot** (`StartOnDrop`). Rows are numbered off the live child's `seq` counter, and a row numbered from the log while a child is being seeded from that same log collides with it. Dropping also covers a failed spawn, which would otherwise leave `running` on disk for good. `SessionManager::note` files a row under the slot's lock for the same reason.
+
+**A `-w` tree is waited for** (up to 90s, on `.git` appearing), since Claude Code makes it after launch.
+
+**One row per run.** A run files `running` and then `done` or `failed` under one `run_id`; `buildTranscript` folds the later event into the first, the way `tool_call_updated` folds into its call. A rerun is a new run and a new row.
+
+**Cleanup runs once per settle**, behind a per-session lock and a `cleaned` marker: settle starts it in the background, and a removal awaits it, so whichever comes first runs it. Unsettle and rerun clear the marker, and bump a reopen count the running cleanup checks before it writes the marker, or an unsettle mid-cleanup would leave the next settle skipping it. A delete runs it silently, since the log it would file a row in is about to go. Setup still running at settle or delete is aborted, which drops its process group.
+
+**One setup per session at a time.** `start` refuses under the registry's lock when one runs, since two installs in one tree race and the first would lose the handle settle stops it by. A setup starting after its session was settled or deleted (a settle during the spawn found nothing to stop) closes itself.
+
+**A restart waits for setup and cleanup**: `close_if_idle` counts them beside turns and terminals, since a restart kills their process groups. What a crash still cuts short `recover` closes: a `running` status becomes `failed` with a row, or the agent would wait on it forever.
+
+**Copy stays inside the tree.** The folder holding the worktrees is never walked, or a copied `.claude` copies every tree into itself; a destination reached through a symlinked folder the branch committed is skipped; on Windows a link or junction inside a copied folder is left out, since it reads as neither file nor folder.

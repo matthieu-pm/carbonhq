@@ -79,7 +79,9 @@ use std::path::PathBuf;
 /// A v36 app would save the machine without it and answer success, so only an
 /// add carrying one requires v37.
 /// v38 adds `carbon task adopt`, which an older app cannot parse.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// v39 adds `carbon session setup`: a worktree setup's state, a wait on it, and
+/// a rerun.
+pub const PROTOCOL_VERSION: u32 = 39;
 
 pub mod canvas;
 
@@ -139,6 +141,7 @@ impl Request {
             Request::Discover(_) => 20,
             Request::CreateSession(create) if create.configuration => 20,
             Request::Recovery(_) => 21,
+            Request::WorktreeSetup(_) => 39,
             Request::Task(TaskRequest::Adopt { .. }) => 38,
             Request::Task(_) => 19,
             Request::CreateSession(create) if create.task.is_some() => 19,
@@ -227,6 +230,7 @@ pub enum Request {
     RenameSession(RenameSession),
     StopSession(SessionRef),
     SettleSession(SettleSession),
+    WorktreeSetup(WorktreeSetupRequest),
     SetAside(SetAside),
     ListShares(ListSessions),
     SetRemoteAccess(SetRemoteAccess),
@@ -504,6 +508,26 @@ pub struct RenameSession {
 #[serde(rename_all = "camelCase")]
 pub struct SessionRef {
     pub session_id: String,
+}
+
+/// A session's worktree setup from its repo's `carbon.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeSetupRequest {
+    pub session_id: String,
+    pub action: SetupAction,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum SetupAction {
+    #[default]
+    Status,
+    /// Answers once setup is no longer running, or at the timeout, which
+    /// leaves it running.
+    Wait { timeout_secs: u64 },
+    /// Copy and setup again in the session's worktree.
+    Rerun,
 }
 
 /// Settle or unsettle, the sidebar's own button. Settling is refused while a
@@ -1243,6 +1267,9 @@ pub struct TaskSummary {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Response {
     Discovery { data: DiscoveryData },
+    /// `{ state, logPath, tail }`, `state` being `none` for a session with no
+    /// setup, or `running`, `done` or `failed`.
+    WorktreeSetup { data: serde_json::Value },
     Recovery { value: serde_json::Value },
     /// One automation for a verb that names one, `{ "automations": [...] }` for `list`.
     Automation { data: serde_json::Value },
@@ -1952,6 +1979,7 @@ mod tests {
                 session_id: "parent".into(),
                 request_id: None,
             })])
+            .chain([&Request::WorktreeSetup(Default::default())])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));

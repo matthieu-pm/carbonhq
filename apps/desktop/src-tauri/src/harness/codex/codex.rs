@@ -284,6 +284,7 @@ pub async fn init(
         .args(["app-server", "-c", "features.default_mode_request_user_input=true"])
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
+        .envs(crate::worktree_setup::child_env(session_id).await)
         .env(crate::mcp::proxy::CODEX_PROXY_BEARER_ENV, "carbon-proxy")
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())

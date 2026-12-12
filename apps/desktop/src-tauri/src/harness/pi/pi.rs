@@ -164,6 +164,7 @@ pub async fn init(
         .args(args)
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
+        .envs(crate::worktree_setup::child_env(session_id).await)
         .env("PATH", crate::harness::agent_path(&bin))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

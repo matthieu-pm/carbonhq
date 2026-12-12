@@ -514,6 +514,32 @@ pub enum AgentEventPayload {
         fatal: bool,
     },
 
+    /// A repo's worktree setup or cleanup from its `carbon.json` (#468), which
+    /// Carbon runs beside the agent. A run writes `running` when it starts and
+    /// `done` or `failed` when it ends; the reader draws one row per `run_id`,
+    /// in its newest state.
+    WorktreeSetup {
+        run_id: String,
+        step: SetupStep,
+        state: SetupState,
+        #[serde(default)]
+        command: Option<String>,
+        /// What was copied over from the main checkout.
+        #[serde(default)]
+        copied: Vec<String>,
+        /// The output's last lines, on a finished run.
+        #[serde(default)]
+        tail: Vec<String>,
+        #[serde(default)]
+        log_path: Option<String>,
+        #[serde(default)]
+        exit_code: Option<i32>,
+        /// Why it failed where an exit code does not say: a `carbon.json` that
+        /// does not parse, a deadline, a tree that never appeared.
+        #[serde(default)]
+        error: Option<String>,
+    },
+
     /// Retains the original turn in the audit log while readers show its replacement.
     TurnReplayed {
         prompt_event_id: String,
@@ -659,6 +685,25 @@ pub struct BackgroundTask {
 pub enum TurnStatus {
     Success,
     Error,
+}
+
+/// Which of a worktree's two commands a [`AgentEventPayload::WorktreeSetup`]
+/// row is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    Setup,
+    Cleanup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "events.ts")]
+#[serde(rename_all = "snake_case")]
+pub enum SetupState {
+    Running,
+    Done,
+    Failed,
 }
 
 /// Joins streamed content to its committed counterpart. A message is often

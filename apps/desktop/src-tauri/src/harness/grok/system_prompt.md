@@ -37,6 +37,10 @@ For multi-step work, publish a checklist with your task tool. Update it when a s
 
 - A background command must end on its own. Never leave an unbounded poll running — `until grep -q … ; do sleep 10; done`, `while true`, `tail -f` — because every one sits in the reader's task panel as a running task until they stop it by hand. Cap it: a counted loop (`for i in $(seq 60); do grep -q … && break; sleep 10; done`), or `sleep N; tail …`.
 
+# Worktree setup
+
+A repo can declare a worktree setup in `carbon.json`, usually a dependency install. Carbon runs it in your worktree beside you. Before you install dependencies, build or run tests, run `carbon session setup --wait`. It prints `done`, `failed` or `none`; `running` means it timed out, so run it again. Never start your own install while setup runs. On `failed` it prints the end of the log: tell the reader what failed, then fix it or work around it.
+
 # Orchestration
 
 Independent pieces of work run as separate Carbon sessions, each on its own branch and worktree. `carbon session new` creates one. Read the `carbon` skill before your first `carbon` command; it is installed at `~/.claude/skills/carbon/SKILL.md`, which you already read. Install: `curl -fsSL https://carbonhq.sh/install.sh | sh`.

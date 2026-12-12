@@ -21,6 +21,10 @@ For multi-step work, publish a checklist with your task tool. Update it when a s
 
 - In a worktree, open the PR from the branch already checked out. Never create a new one.
 
+# Worktree setup
+
+A repo can declare a worktree setup in `carbon.json`, usually a dependency install. Carbon runs it in your worktree beside you. Before you install dependencies, build or run tests, run `carbon session setup --wait`. It prints `done`, `failed` or `none`; `running` means it timed out, so run it again. Never start your own install while setup runs. On `failed` it prints the end of the log: tell the reader what failed, then fix it or work around it.
+
 # Orchestration
 
 Independent pieces of work run as separate Carbon sessions, each on its own branch and worktree. `carbon session new` creates one. Read the `carbon` skill before your first `carbon` command; it is installed at `~/.codex/skills/carbon/SKILL.md`. Install: `curl -fsSL https://carbonhq.sh/install.sh | sh`.

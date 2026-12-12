@@ -484,7 +484,7 @@ enum Ran {
 /// command started cannot run on into a retry; one left behind by a command
 /// that finished is the command's business, such as a server it started.
 async fn exec(command: &str, deadline: Instant) -> Result<(), Ran> {
-    let shell = login_shell();
+    let shell = crate::binpath::login_shell();
     #[cfg(unix)]
     let mut process = crate::binpath::command(&shell);
     #[cfg(unix)]
@@ -542,27 +542,6 @@ async fn drain(mut pipe: tokio::process::ChildStderr, into: Arc<Mutex<Vec<u8>>>)
 
 fn lock_arc<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The reader's shell. launchd hands its jobs no `SHELL`, so the Mac's
-/// background server asks the user database instead.
-#[cfg(unix)]
-fn login_shell() -> String {
-    if let Some(shell) = std::env::var("SHELL").ok().filter(|s| !s.is_empty()) {
-        return shell;
-    }
-    // SAFETY: getpwuid's record is read at once, before any other call could reuse it.
-    let from_passwd = unsafe {
-        let entry = libc::getpwuid(libc::getuid());
-        (!entry.is_null() && !(*entry).pw_shell.is_null())
-            .then(|| std::ffi::CStr::from_ptr((*entry).pw_shell).to_string_lossy().into_owned())
-    };
-    from_passwd.filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
-}
-
-#[cfg(windows)]
-fn login_shell() -> String {
-    crate::local_servers::windows_shell().to_string_lossy().into_owned()
 }
 
 /// The last lines of `stderr`, each cut short, since a progress bar can be
