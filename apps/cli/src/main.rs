@@ -2122,8 +2122,9 @@ mod tests {
             return;
         };
 
+        let relative = ".claude/worktrees/child";
+        assert!(git(&repo, &["worktree", "add", "-q", relative]));
         let tree = repo.join(".claude").join("worktrees").join("child");
-        git(&repo, &["worktree", "add", "-q", tree.to_str().unwrap()]);
 
         let root = repo.to_string_lossy().into_owned();
         assert_eq!(repo_root(&repo).as_deref(), Some(root.as_str()));

@@ -1660,6 +1660,16 @@ pub fn worktrees_dir(project_path: &Path) -> PathBuf {
     project_path.join(".claude").join("worktrees")
 }
 
+/// Git for Windows rewrites the extended path prefix to //?/, which it cannot open.
+fn worktree_argument<'a>(project: &str, tree: &'a str) -> &'a str {
+    if cfg!(windows) {
+        if let Ok(relative) = Path::new(tree).strip_prefix(project) {
+            return relative.to_str().unwrap_or(tree);
+        }
+    }
+    tree
+}
+
 /// `branch` as this checkout can start from it: the local branch, else the
 /// one pushed to `origin`, fetched first so a push made moments ago is there.
 /// A failed fetch is an error rather than the cached copy: a session started
@@ -1760,7 +1770,7 @@ pub async fn create_worktree(project_path: &str, name: &str, base: &str) -> Resu
             "-B",
             &branch,
             "--end-of-options",
-            &path,
+            worktree_argument(project_path, &path),
             base,
         ],
     )
@@ -1800,10 +1810,11 @@ pub async fn remove_worktree(project_path: &str, worktree_path: &str, branch: Op
 
     // Failure is the ordinary case — most trees are not locked at all — so the
     // result is dropped rather than checked.
-    let _ = git(project_path, &["worktree", "unlock", worktree_path]).await;
+    let argument = worktree_argument(project_path, worktree_path);
+    let _ = git(project_path, &["worktree", "unlock", argument]).await;
 
     if Path::new(worktree_path).exists() {
-        if let Err(e) = run(project_path, &["worktree", "remove", "--force", worktree_path]).await {
+        if let Err(e) = run(project_path, &["worktree", "remove", "--force", argument]).await {
             // Git no longer recognising the tree is the outcome we wanted, not
             // a failure: prune the stale registration and carry on. Anything
             // else is a real refusal and the reader has to see it.
