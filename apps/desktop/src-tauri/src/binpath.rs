@@ -326,6 +326,7 @@ pub async fn agent_binary(harness: Harness) -> PathBuf {
         Harness::Pi => pi().await,
         Harness::Fx => fx().await,
         Harness::Grok => grok().await,
+        Harness::Vibe => acp_agent("vibe-acp").await,
         // Its catalog recipe's program, resolved. An agent the catalog cannot
         // start answers its own id, which is relative and so reads as missing.
         Harness::Acp(id) => match crate::harness::agents::catalog::launch(id).await {

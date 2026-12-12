@@ -24,6 +24,7 @@ pub mod acp;
 
 #[path = "agents/agents.rs"]
 pub mod agents;
+pub mod vibe;
 
 use serde::{Deserialize, Serialize};
 
@@ -371,14 +372,14 @@ mod capability_tests {
         }
     }
 
-    /// The two ACP harnesses take `session/set_config_option`, pi takes
+    /// The ACP harnesses take `session/set_config_option`, pi takes
     /// `set_thinking_level` and Codex the next `turn/start`'s `effort`, verified
     /// live against each — so every other effort
     /// change replaces the child. Stated because `true` here silently drops the
     /// change on a harness whose wire cannot carry it.
     #[test]
     fn only_harnesses_with_an_effort_request_apply_it_in_place() {
-        const IN_PLACE: [Harness; 4] = [Harness::Codex, Harness::Fx, Harness::Grok, Harness::Pi];
+        const IN_PLACE: [Harness; 5] = [Harness::Vibe, Harness::Codex, Harness::Fx, Harness::Grok, Harness::Pi];
 
         for harness in Harness::ALL {
             assert_eq!(
@@ -524,13 +525,14 @@ use ts_rs::TS;
 #[ts(export, export_to = "events.ts")]
 // Written out because `Acp` carries its id in the spelling, which no variant
 // list can say. `the_ts_type_names_every_harness` holds it to `ALL`.
-#[ts(type = r#""claude_code" | "codex" | "pi" | "fx" | "grok" | `acp:${string}`"#)]
+#[ts(type = r#""claude_code" | "codex" | "pi" | "fx" | "vibe" | "grok" | `acp:${string}`"#)]
 #[serde(into = "String")]
 pub enum Harness {
     ClaudeCode,
     Codex,
     Pi,
     Fx,
+    Vibe,
     Grok,
     /// An agent run through the generic ACP harness, by its registry or
     /// custom id. Spelled `acp:<id>`, interned like [`Harness::Other`] so this
@@ -595,11 +597,12 @@ impl Harness {
     /// [`Harness::Other`] is deliberately absent: it is a value read off disk,
     /// never one to pick, so a picker or an availability read built from this
     /// cannot offer it.
-    pub const ALL: [Harness; 5] = [
+    pub const ALL: [Harness; 6] = [
         Harness::ClaudeCode,
         Harness::Codex,
         Harness::Pi,
         Harness::Fx,
+        Harness::Vibe,
         Harness::Grok,
     ];
 
@@ -620,6 +623,7 @@ impl Harness {
             Harness::Codex => "codex".to_string(),
             Harness::Pi => "pi".to_string(),
             Harness::Fx => "fx".to_string(),
+            Harness::Vibe => "vibe".to_string(),
             Harness::Grok => "grok".to_string(),
             Harness::Acp(id) => format!("{ACP_PREFIX}{id}"),
             Harness::Other(name) => name.to_string(),
@@ -862,18 +866,15 @@ impl Harness {
                 forkable: true,
                 fork_needs_cli: true,
             },
-            // Standard ACP and nothing else. `session/set_config_option` moves
-            // model, effort and mode on a live session (measured on Devin, which
-            // restates the whole list in its reply). The protocol has no fork, no
-            // fast tier and no worktree flag, so Carbon makes the tree.
-            Harness::Acp(_) => Capabilities {
+            // Vibe implements the optional ACP fork request and creates the copy immediately.
+            Harness::Vibe | Harness::Acp(_) => Capabilities {
                 creates_own_worktree: false,
                 applies_model_in_place: true,
                 applies_effort_in_place: true,
                 applies_permission_in_place: true,
                 fast_mode: FastMode::Unsupported,
                 expands_at_mentions: false,
-                forkable: false,
+                forkable: self == Harness::Vibe,
                 fork_needs_cli: false,
             },
             // A session some other build wrote and this one cannot run. `false`
@@ -903,6 +904,7 @@ impl Harness {
             // xAI's own name for the product, which is what its docs and its
             // installer call it — `grok` alone is the chat assistant.
             Harness::Grok => "Grok Build",
+            Harness::Vibe => "Mistral Vibe",
             Harness::Acp(id) => agents::catalog::name_of(id),
             // Its own spelling, the only thing known about it — and the honest
             // thing to put in a sentence, since the name a newer build wrote is
@@ -933,6 +935,7 @@ impl Harness {
             Harness::Pi => "curl -fsSL https://pi.dev/install.sh | sh",
             // Vercel's own installer, off fx.sh/docs/getting-started/installation.
             Harness::Fx => "curl -fsSL https://fx.sh/setup.sh | bash",
+            Harness::Vibe => "curl -fsSL https://mistral.ai/vibe/install.sh | bash",
             Harness::Grok => "curl -fsSL https://x.ai/cli/install.sh | bash",
             // The registry names an archive, not an installer; the agent's own
             // page is the cure, read where the notice is built.
@@ -954,6 +957,7 @@ impl Harness {
             Harness::Codex => "https://learn.chatgpt.com/docs/codex/cli",
             Harness::Pi => "https://pi.dev/docs/latest",
             Harness::Fx => "https://fx.sh/docs/getting-started/installation",
+            Harness::Vibe => "https://docs.mistral.ai/vibe/code/cli/",
             Harness::Grok => "https://docs.x.ai/build/quickstart",
             // Empty, so the notice draws no link rather than a wrong one: the
             // cure here is a newer Carbon, not a CLI to install.
@@ -982,6 +986,7 @@ impl Harness {
             // `fx login [vercel|codex|grok]` — bare, it asks which. Verified
             // against `fx --help`.
             Harness::Fx => "fx login",
+            Harness::Vibe => "vibe-acp --setup",
             // A browser flow against `auth.x.ai`, or `--device-auth` where
             // there is no browser to open. The plain form is the one to name.
             Harness::Grok => "grok login",
@@ -1006,6 +1011,7 @@ impl Harness {
             Harness::Codex => &["login"],
             Harness::Pi => &[],
             Harness::Fx => &["login"],
+            Harness::Vibe => &["--setup"],
             Harness::Grok => &["login"],
             Harness::Acp(_) => &[],
             Harness::Other(_) => &[],
@@ -1031,7 +1037,7 @@ impl Harness {
             // Per provider too, and the command asks which. A working Codex
             // login says nothing about fx: it keeps its own store.
             Harness::Fx => Some("and pick the provider it asks for"),
-            Harness::ClaudeCode | Harness::Codex | Harness::Grok | Harness::Acp(_) | Harness::Other(_) => None,
+            Harness::ClaudeCode | Harness::Codex | Harness::Grok | Harness::Vibe | Harness::Acp(_) | Harness::Other(_) => None,
         }
     }
 }

@@ -1993,7 +1993,7 @@ async fn resolve_model(
 
     if let Some(inherited) = parent
         .map(|p| p.model.clone())
-        .filter(|id| runs_on(id, harness))
+        .filter(|id| runs_on(id, harness) && (harness != Harness::Vibe || parent.is_some_and(|p| p.harness == harness)))
     {
         return Ok(inherited);
     }

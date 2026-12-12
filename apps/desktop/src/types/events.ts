@@ -906,7 +906,7 @@ path: string | null, };
  *
  * [`SessionIndexItem.unknown`]: crate::store::SessionIndexItem
  */
-export type Harness = "claude_code" | "codex" | "pi" | "fx" | "grok" | `acp:${string}`;
+export type Harness = "claude_code" | "codex" | "pi" | "fx" | "vibe" | "grok" | `acp:${string}`;
 
 export type ImageListing = { images: Array<SpaceImage>, unavailable: number, };
 

@@ -329,7 +329,7 @@ pub fn providers_of(harness: Harness) -> Vec<ProviderChoice> {
             .map(|entry| choice(entry.id, entry.label))
             .collect(),
         // One credential, so there is nothing to pick between.
-        Harness::ClaudeCode | Harness::Codex | Harness::Grok | Harness::Acp(_) | Harness::Other(_) => Vec::new(),
+        Harness::ClaudeCode | Harness::Codex | Harness::Grok | Harness::Vibe | Harness::Acp(_) | Harness::Other(_) => Vec::new(),
     }
 }
 
@@ -434,6 +434,7 @@ pub fn auth_options(harness: Harness, provider: Option<&str>) -> Vec<AuthOption>
         // themselves, which is not a credential Carbon could save anywhere. Listed
         // as two because the device flow is the only way in on a machine with no
         // browser, and a reader on one has no other route to find.
+        Harness::Vibe => vec![option("setup", "Mistral account or API key", Some("vibe-acp --setup"), None)],
         Harness::Grok => vec![
             option("oauth", "Grok account", Some("grok login"), None),
             option(
@@ -454,7 +455,7 @@ async fn probe(harness: Harness, cwd: &str) -> anyhow::Result<Vec<Account>> {
         Harness::Pi => pi(cwd).await,
         Harness::Fx => fx(cwd).await,
         Harness::Grok => grok().await,
-        // Nothing to ask: this build cannot name the CLI, let alone drive it.
+        Harness::Vibe => vibe().await,
         Harness::Acp(_) | Harness::Other(_) => Ok(Vec::new()),
     }
 }
@@ -1083,6 +1084,38 @@ async fn codex_set_key(key: &str) -> Result<(), String> {
     Said::from(output).or_refused("Codex refused the key.".to_string())
 }
 
+/// Vibe has no status command. Report only the credential type, never its contents.
+async fn vibe() -> anyhow::Result<Vec<Account>> {
+    let home = std::env::var_os("VIBE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|dir| dir.join(".vibe")))
+        .ok_or_else(|| anyhow::anyhow!("could not find Vibe's home directory"))?;
+    let auth = if std::env::var_os("MISTRAL_API_KEY").is_some_and(|key| !key.is_empty()) {
+        Some("API key from MISTRAL_API_KEY")
+    } else if tokio::fs::try_exists(home.join("oidc_tokens.json")).await? {
+        Some("Mistral account")
+    } else {
+        let env = match tokio::fs::read_to_string(home.join(".env")).await {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error.into()),
+        };
+        env.lines().any(|line| line.split_once('=').is_some_and(|(key, value)| {
+            key.trim() == "MISTRAL_API_KEY" && !value.trim().trim_matches(['\'', '"']).is_empty()
+        })).then_some("API key")
+    };
+    Ok(vec![Account {
+        provider: None,
+        label: "Mistral".into(),
+        state: if auth.is_some() { AccountState::LoggedIn } else { AccountState::LoggedOut },
+        detail: None,
+        auth_type: auth.map(str::to_string),
+        can_sign_out: false,
+        can_change_method: false,
+    }])
+}
+
 /// One entry of `~/.grok/auth.json`, keyed by its issuer.
 ///
 /// Every other field is deliberately unread, and two of them are why: the record
@@ -1213,7 +1246,7 @@ pub async fn sign_out_agent(harness: Harness, provider: Option<String>) -> Resul
             }
             return pi_forget_provider(provider);
         }
-        Harness::Acp(_) => return Err(format!("Sign out of {} from the agent itself.", harness.label())),
+        Harness::Vibe | Harness::Acp(_) => return Err(format!("Sign out of {} from the agent itself.", harness.label())),
         Harness::Other(_) => return Err("Carbon cannot drive that agent.".to_string()),
     };
 

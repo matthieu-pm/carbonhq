@@ -473,6 +473,7 @@ async fn list_models(sink: Sink, harness: Option<harness::Harness>) -> Vec<Model
         harness::Harness::Grok => harness::grok::models::list().await,
         harness::Harness::Codex => harness::codex::models::list().await,
         harness::Harness::ClaudeCode => harness::claude_code::models::list(&sink).await,
+        harness::Harness::Vibe => harness::vibe::models().await,
         acp @ harness::Harness::Acp(_) => harness::agents::list_models(acp),
         other => models::models_for(other),
     }
@@ -492,6 +493,7 @@ async fn refresh_models() {
     // grok's is one `initialize` on a throwaway child, so the next read simply
     // asks again.
     harness::grok::models::forget();
+    harness::vibe::forget();
     harness::codex::models::forget();
     harness::claude_code::models::forget();
 }
@@ -585,7 +587,7 @@ async fn list_slash_commands(cwd: &str, harness: Harness) -> Result<Vec<SlashCom
         // grok has no commands. See `harness/grok/commands.rs`.
         Harness::Grok => harness::grok::commands::list_commands(cwd).await?,
         // The wire's, like grok's, and pending until a session has published it.
-        acp @ Harness::Acp(_) => harness::agents::list_commands(acp, cwd)?,
+        acp @ (Harness::Vibe | Harness::Acp(_)) => harness::agents::list_commands(acp, cwd)?,
         Harness::Other(_) => Vec::new(),
     })
 }

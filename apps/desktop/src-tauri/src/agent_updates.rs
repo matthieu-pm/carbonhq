@@ -122,7 +122,7 @@ fn update_args(harness: Harness) -> &'static [&'static str] {
         Harness::Pi => &["update", "--self"],
         Harness::Fx => &["upgrade"],
         Harness::Grok => &["update"],
-        Harness::Acp(_) | Harness::Other(_) => &[],
+        Harness::Vibe | Harness::Acp(_) | Harness::Other(_) => &[],
     }
 }
 
@@ -140,7 +140,7 @@ fn command(bin: &std::path::Path) -> Command {
 /// `Err` where the answer could not be read; `Ok(None)` where the agent is
 /// current, not installed, or not Carbon's to update.
 async fn check(harness: Harness) -> Result<Option<AgentUpdate>, ()> {
-    if !binpath::agent_installed(harness).await {
+    if update_args(harness).is_empty() || !binpath::agent_installed(harness).await {
         return Ok(None);
     }
     let bin = binpath::agent_binary(harness).await;

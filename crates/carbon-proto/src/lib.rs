@@ -948,7 +948,7 @@ pub struct CreateSession {
     /// levels must be sent none at all.
     #[serde(default)]
     pub effort: Option<String>,
-    /// `claude_code`, `codex`, `pi`, `fx` or `grok`. `None` inherits the
+    /// `claude_code`, `codex`, `pi`, `fx`, `vibe` or `grok`. `None` inherits the
     /// parent's, and defaults to Claude Code with no parent.
     #[serde(default)]
     pub harness: Option<String>,
@@ -1460,7 +1460,7 @@ pub struct Agent {
     pub login: &'static str,
 }
 
-pub const AGENTS: [Agent; 5] = [
+pub const AGENTS: [Agent; 6] = [
     Agent {
         id: "claude_code",
         name: "Claude Code",
@@ -1488,6 +1488,13 @@ pub const AGENTS: [Agent; 5] = [
         bin: "fx",
         install: "curl -fsSL https://fx.sh/setup.sh | bash",
         login: "fx login",
+    },
+    Agent {
+        id: "vibe",
+        name: "Mistral Vibe",
+        bin: "vibe-acp",
+        install: "curl -fsSL https://mistral.ai/vibe/install.sh | bash",
+        login: "vibe-acp --setup",
     },
     Agent {
         id: "grok",
