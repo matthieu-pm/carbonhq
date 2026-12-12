@@ -1012,6 +1012,7 @@ pub fn run() {
             cef::init(app.handle());
             #[cfg(any(target_os = "macos", windows))]
             trackpad::watch(app.handle());
+            #[cfg(unix)]
             cli::install();
             // Dictations kept past a failure. Pruning on write alone left the
             // last one on disk forever, since nothing else sweeps them and a
