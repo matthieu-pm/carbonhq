@@ -3973,11 +3973,13 @@ function App() {
     settleNewTab(browserSessionId, viewTab, view);
     setViewTab(view);
   };
-  const openUrlFromNewTab = (url: string) => {
-    settleNewTab(browserSessionId, viewTab);
+  const openBrowserFromNewTab = fromNewTab(() => {
     if (shownSession) changeDock((d) => expandTab(d, "browser"));
     setPendingTab(browserSessionId, true);
     setViewTab("browser");
+  });
+  const openUrlFromNewTab = (url: string) => {
+    openBrowserFromNewTab();
     void openInBrowser(browserSessionId, url, true).catch(() => undefined);
   };
   const newTabTools: NewTabAction[] = [
@@ -3988,11 +3990,7 @@ function App() {
         else setFullTerminalAsked(true);
       }) },
     ] : []),
-    { tool: "browser", open: fromNewTab(() => {
-      if (shownSession) return expandView("browser");
-      setPendingTab(browserSessionId, true);
-      setViewTab("browser");
-    }) },
+    { tool: "browser", open: openBrowserFromNewTab },
     ...(shownSession ? [{ tool: "files" as const, open: fromNewTab(() => setViewTab("files")) }] : []),
     ...(pagesEnabled ? [
       { tool: "page" as const, open: docFromNewTab(false) },
