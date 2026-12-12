@@ -17,6 +17,7 @@ mod discovery;
 mod draft;
 mod pages;
 mod secret;
+mod pr;
 mod task;
 mod video;
 mod recovery;
@@ -86,6 +87,9 @@ enum Command {
     /// Inspect, wait for or cancel an opt-in delegated task.
     #[command(subcommand, arg_required_else_help = true)]
     Task(task::TaskCommand),
+    /// Watch this session's pull request and get woken when it needs you.
+    #[command(subcommand, arg_required_else_help = true)]
+    Pr(pr::PrCommand),
     /// Tag a session with an issue, or comment on a Linear issue and change its status.
     #[command(subcommand, arg_required_else_help = true)]
     Issue(IssueCommand),
@@ -552,6 +556,7 @@ fn run() -> Result<(), String> {
         Command::Session(command) => session(command),
         Command::Recovery(command) => recovery::run(command),
         Command::Task(command) => task::run(command),
+        Command::Pr(command) => pr::run(command),
         Command::Issue(IssueCommand::Link(args)) => link_issues(args, false),
         Command::Issue(IssueCommand::Unlink(args)) => link_issues(args, true),
         Command::Issue(IssueCommand::Comment(args)) => {

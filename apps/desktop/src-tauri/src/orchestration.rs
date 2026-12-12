@@ -136,6 +136,7 @@ pub async fn serve(app: Sink) -> Result<()> {
 
     tasks::start(app.clone()).await?;
     inbox::start(app.clone()).await?;
+    crate::pr_watch::start();
     #[cfg(any(feature = "serve", feature = "desktop"))]
     collect::start(app.clone());
 
@@ -845,6 +846,7 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
             adopt(&task_id, &machine, &session_id, request_id.as_deref()).await
         }
         Request::Task(request) => tasks::request(request).await,
+        Request::Pr(request) => crate::pr_watch::request(request).await,
         Request::DeliveryStatus(reference) => inbox::status(reference, false).await,
         Request::CancelDelivery(reference) => inbox::status(reference, true).await,
         Request::LookupReceipt(lookup) => lookup_receipt(&lookup.request, None, None).await,

@@ -238,7 +238,7 @@ const QUERY_MARKS: &str = r#"
 query($owner:String!,$repo:String!){
  repository(owner:$owner,name:$repo){
   open: pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-   number headRefName isDraft mergeable mergeStateStatus
+   number headRefName isDraft mergeable mergeStateStatus headRefOid updatedAt
    commits(last:1){nodes{commit{statusCheckRollup{state}}}}
   }}
   merged: pullRequests(states:MERGED,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
@@ -329,6 +329,9 @@ enum RawCheck {
         conclusion: Option<String>,
         details_url: Option<String>,
         check_suite: Option<RawCheckSuite>,
+        /// Asked by the watch's query alone, which names the PR it is required for.
+        #[serde(default, deserialize_with = "null_as_default")]
+        is_required: bool,
     },
     #[serde(rename_all = "camelCase")]
     StatusContext {
@@ -338,6 +341,8 @@ enum RawCheck {
         state: String,
         target_url: Option<String>,
         avatar_url: Option<String>,
+        #[serde(default, deserialize_with = "null_as_default")]
+        is_required: bool,
     },
     /// A rollup entry of a kind we don't model costs one row, not the whole
     /// response.
@@ -554,6 +559,10 @@ fn avatar(author: &Option<RawAuthor>) -> Option<String> {
 }
 
 impl RawCheck {
+    fn required(&self) -> bool {
+        matches!(self, Self::CheckRun { is_required: true, .. } | Self::StatusContext { is_required: true, .. })
+    }
+
     fn map(self) -> Option<PrCheck> {
         match self {
             Self::CheckRun {
@@ -562,6 +571,7 @@ impl RawCheck {
                 conclusion,
                 details_url,
                 check_suite,
+                ..
             } => {
                 let suite = check_suite.unwrap_or(RawCheckSuite {
                     workflow_run: None,
@@ -593,6 +603,7 @@ impl RawCheck {
                 state,
                 target_url,
                 avatar_url,
+                ..
             } => Some(PrCheck {
                 name: context,
                 state: conclusion_state(&state),
@@ -978,6 +989,14 @@ pub struct PrMark {
     /// reads that as *unknown* rather than as ready — see `mergeVerdict`.
     pub mergeable: Option<String>,
     pub merge_state_status: Option<String>,
+    /// Read by a PR watch alone, to tell a moved pull request from a still one
+    /// without a detail read. Kept off the wire, so the sidebar's shape is unchanged.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub head_ref_oid: Option<String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub updated_at: Option<String>,
 }
 
 /// What CI on the tip commit has to say, cut to the two things a row can show.
@@ -1043,6 +1062,8 @@ struct RawPrMark {
     /// answer a question nobody asks.
     mergeable: Option<String>,
     merge_state_status: Option<String>,
+    head_ref_oid: Option<String>,
+    updated_at: Option<String>,
 }
 
 /// The tip commit's rollup, read into what the row draws.
@@ -1083,7 +1104,33 @@ pub async fn pr_marks(cwd: String) -> Result<Vec<PrMark>, PrUnavailable> {
 }
 
 async fn pr_marks_inner(cwd: &str) -> Result<Vec<PrMark>, String> {
-    read_pr_marks(&graphql(cwd, QUERY_MARKS, None).await?)
+    let marks = read_pr_marks(&graphql(cwd, QUERY_MARKS, None).await?)?;
+    let repo = repo_of(cwd).await?;
+    MARKS.lock().await.insert(repo, (std::time::Instant::now(), marks.clone()));
+    Ok(marks)
+}
+
+/// The last marks answer per `owner/name`, whoever asked for it. The sidebar's
+/// poll and every PR watch on the server read one repo through one query, so a
+/// watch on a repo the sidebar is already polling spawns nothing of its own.
+static MARKS: LazyLock<Mutex<HashMap<String, (std::time::Instant, Vec<PrMark>)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// `owner/name` for the repo `cwd` sits in.
+pub(crate) async fn repo_of(cwd: &str) -> Result<String, String> {
+    let (owner, name) = repo_slug(cwd).await?;
+    Ok(format!("{owner}/{name}"))
+}
+
+/// The repo's marks, from whichever read answered within `fresh`, or read now.
+pub(crate) async fn shared_marks(cwd: &str, fresh: std::time::Duration) -> Result<Vec<PrMark>, String> {
+    let repo = repo_of(cwd).await?;
+    if let Some((at, marks)) = MARKS.lock().await.get(&repo) {
+        if at.elapsed() < fresh {
+            return Ok(marks.clone());
+        }
+    }
+    pr_marks_inner(cwd).await
 }
 
 /// Splits parsing off the spawn, like [`read_prs`].
@@ -1105,6 +1152,8 @@ fn read_pr_marks(out: &str) -> Result<Vec<PrMark>, String> {
             state,
             mergeable: pr.mergeable,
             merge_state_status: pr.merge_state_status,
+            head_ref_oid: pr.head_ref_oid,
+            updated_at: pr.updated_at,
         })
         .collect())
 }
@@ -1234,9 +1283,260 @@ pub async fn mark_pr_ready(cwd: String, number: u64) -> Result<(), String> {
     gh(&cwd, &["pr", "ready", &number.to_string()]).await.map(|_| ())
 }
 
+/// One pull request as a watch reads it: the tip's checks with which are
+/// required, every remark it can wake on, and who `gh` runs as.
+///
+/// By number, not branch, since a watch names its PR. Every remark is stamped
+/// `publishedAt`, never `createdAt`: an inline comment's `createdAt` is when its
+/// review was drafted, so a review submitted after a later comment would sit
+/// behind the watermark and never wake anyone. `last:` on every remark
+/// connection because only new ones matter; a burst of more than thirty in one
+/// sweep loses the oldest, which the wake would have cut to ten anyway.
+/// `isRequired` needs the PR's number, which is why the panel's query, keyed on
+/// a branch, cannot answer this. Measured at 1 point.
+const QUERY_WATCH: &str = r#"
+query($owner:String!,$repo:String!,$number:Int!){
+ viewer{login}
+ repository(owner:$owner,name:$repo){
+  pullRequest(number:$number){
+   number url state baseRefName headRefOid mergeable updatedAt
+   comments(last:30){nodes{id author{login} body publishedAt url}}
+   reviews(last:30){nodes{id author{login} body state publishedAt url}}
+   reviewThreads(last:30){nodes{path comments(last:20){nodes{id author{login} body publishedAt url}}}}
+   commits(last:1){nodes{commit{oid statusCheckRollup{state contexts(first:100){nodes{
+    __typename
+    ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}
+    ... on CheckRun{name status conclusion detailsUrl isRequired(pullRequestNumber:$number)}
+   }}}}}}
+  }}
+}
+"#;
+
+#[derive(Debug, Clone)]
+pub(crate) struct WatchedCheck {
+    pub name: String,
+    pub state: CheckState,
+    pub url: Option<String>,
+    pub required: bool,
+}
+
+/// A conversation comment, a review with something to say, or an inline comment.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Remark {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    /// RFC 3339, as GitHub stamps it: to the second, so ties are told apart by `id`.
+    pub at: String,
+    pub url: String,
+    /// The file an inline comment hangs on.
+    pub path: Option<String>,
+    /// `APPROVED` or `CHANGES_REQUESTED` on a review, which may carry no body.
+    pub review_state: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WatchedPr {
+    pub url: String,
+    /// `OPEN`, `MERGED` or `CLOSED`.
+    pub state: String,
+    pub base_branch: String,
+    pub head_sha: String,
+    /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` while GitHub works it out.
+    pub mergeable: String,
+    /// Who `gh` runs as. The agent posts as this account, so its remarks never wake it.
+    pub viewer: String,
+    pub checks: Vec<WatchedCheck>,
+    pub remarks: Vec<Remark>,
+}
+
+#[derive(Deserialize)]
+struct WatchResponse {
+    data: Option<WatchData>,
+    #[serde(default)]
+    errors: Vec<GraphQlError>,
+}
+
+#[derive(Deserialize)]
+struct WatchData {
+    viewer: Option<RawAuthor>,
+    repository: Option<WatchRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchRepository {
+    pull_request: Option<RawWatchedPr>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawWatchedPr {
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    base_ref_name: String,
+    #[serde(default)]
+    head_ref_oid: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mergeable: String,
+    comments: Option<Nodes<RawRemark>>,
+    reviews: Option<Nodes<RawRemark>>,
+    review_threads: Option<Nodes<RawRemarkThread>>,
+    commits: Option<Nodes<RawCommitNode>>,
+}
+
+/// Comments and reviews in one shape; only a review carries a `state`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRemark {
+    #[serde(default)]
+    id: String,
+    author: Option<RawAuthor>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    body: String,
+    /// Null until published: a draft in a pending review.
+    published_at: Option<String>,
+    state: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct RawRemarkThread {
+    path: Option<String>,
+    comments: Option<Nodes<RawRemark>>,
+}
+
+/// Reads one pull request for a watch. `Err` carries `gh`'s or GitHub's sentence.
+pub(crate) async fn watched_pr(cwd: &str, number: u64) -> Result<WatchedPr, String> {
+    let (owner, repo) = repo_slug(cwd).await?;
+    let (owner, repo) = (format!("owner={owner}"), format!("repo={repo}"));
+    let (number, query) = (format!("number={number}"), format!("query={QUERY_WATCH}"));
+    // `-F`, not `-f`: the number must cross as an Int.
+    let out = gh(cwd, &["api", "graphql", "-f", &owner, "-f", &repo, "-F", &number, "-f", &query]).await?;
+    read_watched(&out)
+}
+
+fn read_watched(out: &str) -> Result<WatchedPr, String> {
+    let response: WatchResponse =
+        serde_json::from_str(out).map_err(|e| format!("could not read GitHub's answer: {e}"))?;
+    if let Some(first) = response.errors.first() {
+        return Err(first.message.clone());
+    }
+    let data = response.data.ok_or("GitHub answered with no data")?;
+    let pr = data
+        .repository
+        .and_then(|r| r.pull_request)
+        .ok_or("no such pull request")?;
+
+    let mut remarks: Vec<Remark> = Nodes::take(pr.comments)
+        .into_iter()
+        .filter_map(|c| remark(c, None, false))
+        .collect();
+    remarks.extend(Nodes::take(pr.reviews).into_iter().filter_map(|r| remark(r, None, true)));
+    for thread in Nodes::take(pr.review_threads) {
+        let path = thread.path.clone();
+        remarks.extend(Nodes::take(thread.comments).into_iter().filter_map(|c| remark(c, path.clone(), false)));
+    }
+    remarks.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+
+    let checks = Nodes::take(pr.commits)
+        .into_iter()
+        .filter_map(|n| n.commit)
+        .filter_map(|c| c.status_check_rollup)
+        .flat_map(|r| Nodes::take(r.contexts))
+        .filter_map(|raw| {
+            let required = raw.required();
+            raw.map().map(|c| WatchedCheck { name: c.name, state: c.state, url: c.url, required })
+        })
+        .collect();
+
+    Ok(WatchedPr {
+        url: pr.url,
+        state: pr.state,
+        base_branch: pr.base_ref_name,
+        head_sha: pr.head_ref_oid,
+        mergeable: pr.mergeable,
+        viewer: data.viewer.map(|v| v.login).unwrap_or_default(),
+        checks,
+        remarks,
+    })
+}
+
+/// A pending review is the viewer's own unsubmitted draft, and a bodyless
+/// `COMMENTED` review only wraps inline comments that are remarks of their own.
+fn remark(raw: RawRemark, path: Option<String>, review: bool) -> Option<Remark> {
+    let at = raw.published_at?;
+    let review_state = if review {
+        let state = raw.state.unwrap_or_default();
+        match state.as_str() {
+            "PENDING" | "DISMISSED" => return None,
+            "COMMENTED" if raw.body.trim().is_empty() => return None,
+            "APPROVED" | "CHANGES_REQUESTED" => Some(state),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    Some(Remark {
+        id: raw.id,
+        author: raw.author.map(|a| a.login).unwrap_or_default(),
+        body: raw.body,
+        at,
+        url: raw.url,
+        path,
+        review_state,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watch_reads_comments_checks_and_the_viewer_off_a_real_capture() {
+        let pr = read_watched(include_str!("fixtures/pr_watch_graphql.json")).unwrap();
+        assert_eq!((pr.state.as_str(), pr.viewer.as_str()), ("MERGED", "matthieu-pm"));
+        assert_eq!(pr.head_sha, "7ce17537f3e920901e84e83d2f6d4c4a73847c94");
+        assert_eq!(pr.remarks.len(), 3);
+        assert!(pr.remarks.iter().all(|r| r.author == "vercel" && r.path.is_none()));
+        assert_eq!(pr.checks.len(), 3);
+        assert!(pr.checks.iter().all(|c| c.state == CheckState::Failure && !c.required));
+    }
+
+    #[test]
+    fn a_watch_keeps_reviews_with_a_verdict_and_inline_comments_with_their_path() {
+        let out = r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{
+          "number":7,"url":"u","state":"OPEN","baseRefName":"main","headRefOid":"abc","mergeable":null,
+          "comments":{"nodes":[]},
+          "reviews":{"nodes":[
+            {"id":"r1","author":{"login":"a"},"body":"","state":"APPROVED","publishedAt":"2026-01-01T00:00:01Z","url":"r1"},
+            {"id":"r2","author":{"login":"a"},"body":"","state":"COMMENTED","publishedAt":"2026-01-01T00:00:02Z","url":"r2"},
+            {"id":"r3","author":{"login":"me"},"body":"draft","state":"PENDING","publishedAt":null,"url":"r3"}]},
+          "reviewThreads":{"nodes":[{"path":"src/x.rs","comments":{"nodes":[
+            {"id":"c1","author":{"login":"a"},"body":"nit","publishedAt":"2026-01-01T00:00:02Z","url":"c1"}]}}]},
+          "commits":{"nodes":[{"commit":{"oid":"abc","statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"d","isRequired":true},
+            {"__typename":"StatusContext","context":"lint","state":"SUCCESS","targetUrl":null,"isRequired":false}]}}}}]}
+        }}}}"#;
+        let pr = read_watched(out).unwrap();
+        assert_eq!(pr.mergeable, "");
+        let ids: Vec<_> = pr.remarks.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["r1", "c1"]);
+        assert_eq!(pr.remarks[0].review_state.as_deref(), Some("APPROVED"));
+        assert_eq!(pr.remarks[1].path.as_deref(), Some("src/x.rs"));
+        assert_eq!(pr.checks[0].state, CheckState::Pending);
+        assert!(pr.checks[0].required && !pr.checks[1].required);
+    }
+
+    #[test]
+    fn a_watch_reports_graphql_errors_and_a_missing_pr() {
+        assert_eq!(read_watched(r#"{"data":null,"errors":[{"message":"boom"}]}"#).unwrap_err(), "boom");
+        assert!(read_watched(r#"{"data":{"viewer":null,"repository":{"pullRequest":null}}}"#).is_err());
+    }
 
     #[tokio::test]
     async fn background_gh_reads_output_without_an_account() {
@@ -1379,7 +1679,7 @@ mod tests {
               {"id":"R1","author":{"login":"bot"},"body":"looks fine",
                "state":"COMMENTED","submittedAt":"2026-01-01T00:00:00Z"},
               {"id":"R2","author":{"login":"me"},"body":"",
-               "state":"PENDING","submittedAt":null}]},
+               "state":"PENDING","publishedAt":null}]},
             "reviewThreads":{"nodes":[
             {"isResolved":false,"path":"src/main.rs","line":4,"comments":{"nodes":[
               {"author":{"login":"me"},"body":"draft note","createdAt":"2026-01-01T00:05:00Z",
@@ -1400,7 +1700,7 @@ mod tests {
               {"id":"R1","author":{"login":"bot"},"body":"",
                "state":"COMMENTED","submittedAt":"2026-01-01T00:00:00Z"},
               {"id":"R2","author":{"login":"me"},"body":"",
-               "state":"PENDING","submittedAt":null}]},
+               "state":"PENDING","publishedAt":null}]},
             "reviewThreads":{"nodes":[
             {"isResolved":false,"path":"src/main.rs","line":4,"comments":{"nodes":[
               {"author":{"login":"bot"},"body":"this leaks","createdAt":"2026-01-01T00:00:00Z",

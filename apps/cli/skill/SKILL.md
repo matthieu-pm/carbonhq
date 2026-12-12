@@ -637,6 +637,30 @@ install while it runs. `--wait` gives up after `--timeout` seconds (110 by
 default) and prints `running`: run it again. On `failed` it prints the end of
 the log: tell the user what failed, then fix it or work around it.
 
+## Watching your pull request
+
+After you open a PR, run `carbon pr watch` (or `carbon pr watch <number>`)
+and end your turn. Carbon wakes you with a new turn when a check fails, the
+required checks pass, a review or comment lands, the branch conflicts, or no
+checks report 15 minutes after a push. Each wake lists what changed.
+
+```bash
+carbon pr watch          # the open PR on this session's branch
+carbon pr ls             # this session's watches
+carbon pr unwatch        # stop; also takes a number
+```
+
+- The answer to `watch` says what is already there. Existing comments and
+  failures never wake you, so handle them in the same turn.
+- On a wake, act on each item, then end your turn. The watch stays on: do not
+  run `carbon pr watch` again. A wake is not a merge decision; check readiness
+  yourself.
+- It ends on merge, on close (one last wake), when this session settles, and
+  after five comment-only wakes in a row. Leave it on when you hand back to
+  the user; run `carbon pr unwatch` only when they ask you to stop.
+- Only the session's own agent may watch. A subagent or a hidden crew session
+  is refused: report back to whoever owns the PR instead.
+
 ## Saving work for later
 
 ```bash

@@ -81,7 +81,8 @@ use std::path::PathBuf;
 /// v38 adds `carbon task adopt`, which an older app cannot parse.
 /// v39 adds `carbon session setup`: a worktree setup's state, a wait on it, and
 /// a rerun.
-pub const PROTOCOL_VERSION: u32 = 39;
+/// v40 adds `carbon pr watch`, `unwatch` and `ls`, which an older app cannot parse.
+pub const PROTOCOL_VERSION: u32 = 40;
 
 pub mod canvas;
 
@@ -193,6 +194,7 @@ impl Request {
             Request::Board(board) if board.action.manages_channels() => 36,
             Request::Board(board) if board.action.carries_files() => 35,
             Request::Board(_) => 34,
+            Request::Pr(_) => 40,
             // v12 is when the wrapper itself arrived. A newer request inside it
             // has to stamp its own version, or a v12 app parses the wrapper and
             // then says it could not parse the line instead of naming the update.
@@ -240,7 +242,29 @@ pub enum Request {
     Secret(SecretRequest),
     Video(VideoRequest),
     Board(BoardRequest),
+    Pr(PrRequest),
     OnMachine(OnMachine),
+}
+
+/// `carbon pr`: a session watching its own pull request, woken through its
+/// inbox when the PR needs it. Answered on the server holding the session,
+/// and only for a caller the kernel shows running under that session's agent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum PrRequest {
+    /// `number` absent watches the open PR on the session's branch.
+    Watch {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
+    },
+    /// `number` absent stops every watch the session holds.
+    Unwatch {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
+    },
+    List { session_id: String },
 }
 
 /// `carbon board` uses the calling Atom's profile. An ordinary session needs
@@ -1334,6 +1358,12 @@ pub enum Response {
     Board {
         data: serde_json::Value,
     },
+    /// `{ "watches": [...] }` for every `carbon pr` verb, plus `text` for the
+    /// agent to read.
+    Pr {
+        text: String,
+        data: serde_json::Value,
+    },
     /// Every issue the session carries *after* the change, so the caller sees
     /// the result rather than a diff it has to apply to what it believed.
     Linked {
@@ -1980,6 +2010,7 @@ mod tests {
                 request_id: None,
             })])
             .chain([&Request::WorktreeSetup(Default::default())])
+            .chain([&Request::Pr(PrRequest::List { session_id: "s".into() })])
             .map(Request::version)
             .max();
         assert_eq!(newest, Some(PROTOCOL_VERSION));
