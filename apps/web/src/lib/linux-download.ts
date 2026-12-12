@@ -6,6 +6,21 @@ export const LINUX_FORMATS = ["appimage", "deb", "rpm"] as const;
 export type LinuxFormat = typeof LINUX_FORMATS[number];
 export type LinuxDownloads = Partial<Record<LinuxArch, Partial<Record<LinuxFormat, string>>>>;
 
+// Linux betas ship on their own tag, outside the stable updater manifest.
+const beta = `${REPO}/releases/download/linux-v0.33.6-beta.1`;
+export const LINUX_BETA = {
+  x86_64: {
+    appimage: `${beta}/Carbon_0.33.6-beta.1_amd64.AppImage`,
+    deb: `${beta}/Carbon_0.33.6-beta.1_amd64.deb`,
+    rpm: `${beta}/Carbon-0.33.6-0.beta.1.x86_64.rpm`,
+  },
+  aarch64: {
+    appimage: `${beta}/Carbon_0.33.6-beta.1_aarch64.AppImage`,
+    deb: `${beta}/Carbon_0.33.6-beta.1_arm64.deb`,
+    rpm: `${beta}/Carbon-0.33.6-0.beta.1.aarch64.rpm`,
+  },
+} satisfies Record<LinuxArch, Record<LinuxFormat, string>>;
+
 type Asset = { name: string; browser_download_url: string; size: number; state: string };
 
 /// Offer only manifest-selected packages whose package and matching signature are published.
