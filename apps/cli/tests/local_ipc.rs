@@ -12,6 +12,9 @@ mod session {
         pub async fn child_pid(&self, id: &str) -> Option<u32> {
             (id == "ours").then_some(std::process::id())
         }
+        pub async fn child_pids(&self, _wait: std::time::Duration) -> Option<Vec<u32>> {
+            Some(vec![std::process::id()])
+        }
     }
 }
 
