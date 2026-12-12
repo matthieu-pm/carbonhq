@@ -2111,7 +2111,12 @@ mod tests {
     #[tokio::test]
     async fn a_check_keeps_only_the_first_64k_of_its_output() {
         let dir = scratch();
-        let out = run_check(&dir, "head -c 300000 /dev/zero | tr '\\0' x").await.unwrap();
+        let script = if cfg!(windows) {
+            "[Console]::Write('x' * 300000)"
+        } else {
+            "head -c 300000 /dev/zero | tr '\\0' x"
+        };
+        let out = run_check(&dir, script).await.unwrap();
         assert_eq!(out.len(), CHECK_CAPTURE);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -2119,7 +2124,12 @@ mod tests {
     #[tokio::test]
     async fn a_failing_check_is_an_error_never_output() {
         let dir = scratch();
-        let err = run_check(&dir, "echo nope >&2; exit 3").await.unwrap_err();
+        let script = if cfg!(windows) {
+            "[Console]::Error.WriteLine('nope'); exit 3"
+        } else {
+            "echo nope >&2; exit 3"
+        };
+        let err = run_check(&dir, script).await.unwrap_err();
         assert_eq!(err.to_string(), "The check exited with 3: nope");
         std::fs::remove_dir_all(dir).unwrap();
     }

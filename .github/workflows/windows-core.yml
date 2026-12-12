@@ -63,6 +63,7 @@ jobs:
           $env:TS_RS_EXPORT_DIR = Join-Path $env:RUNNER_TEMP 'Carbon test types'
           cargo test --locked --no-default-features --features serve --lib --message-format short -- `
             atoms::shared::tests:: atoms::windows_fs::tests:: store::windows_files:: `
+            atoms::check_windows::tests:: atoms::tests::a_check_keeps atoms::tests::a_failing_check `
             board::ui::tests::pdf_attachment board::tests::attachments_keep_boards_limits `
             store::tests::private_file_replacement store::tests::file_lock_excludes `
             store::tests::junction_checks store::tests::windows_worktree `
