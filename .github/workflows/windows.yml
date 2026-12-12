@@ -16,6 +16,7 @@ on:
       - "apps/desktop/src-tauri/src/terminal/**"
       - "apps/desktop/src-tauri/src/ssh/*.ps1"
       - "apps/desktop/scripts/windows-smoke.ps1"
+      - "apps/cli/scripts/windows-ssh-test.ps1"
       - "apps/cli/build.rs"
       - "apps/cli/Cargo.*"
       - "apps/cli/src/**"

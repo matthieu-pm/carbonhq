@@ -94,8 +94,7 @@ try {
 } finally { $guard.Dispose() }
 
 try {
-    & $command service start
-    if ($LASTEXITCODE) { throw 'Could not start the standalone server.' }
+    & "$PSScriptRoot/windows-ssh-test.ps1" -Cli $command -Receipt $receipt
     for ($i = 0; $i -lt 100 -and !(Test-Path $replica); $i++) { Start-Sleep -Milliseconds 100 }
     $identity = [Guid]::Parse([IO.File]::ReadAllText($replica))
     $before = [IO.File]::ReadAllLines($receipt)[2]

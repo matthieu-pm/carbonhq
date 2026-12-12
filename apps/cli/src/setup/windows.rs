@@ -12,6 +12,7 @@ use std::{
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 fn home() -> Result<PathBuf, String> {
     let path = std::env::var_os("CARBON_HOME")
@@ -146,17 +147,39 @@ fn register(home: &Path, install: bool) -> Result<(), String> {
     )
 }
 
+/// Windows OpenSSH lets long-running services opt out of its per-connection job.
+fn launch_supervisor(command: &mut Command, flags: u32) -> Result<(), String> {
+    let ssh = std::env::var_os("SSH_CONNECTION").is_some_and(|s| !s.is_empty());
+    let flags = if ssh {
+        flags | CREATE_BREAKAWAY_FROM_JOB
+    } else {
+        flags
+    };
+    command
+        .creation_flags(flags)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| {
+            if ssh && error.kind() == std::io::ErrorKind::PermissionDenied {
+                format!("Windows denied background startup over SSH ({error}). Run carbon server start locally, then reconnect.")
+            } else {
+                format!("Could not start the Carbon supervisor: {error}")
+            }
+        })
+}
+
 fn start() -> Result<(), String> {
     let home = home()?;
     if app_default_home() {
-        Command::new(app_binary().unwrap())
-            .arg("--background")
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        if !running(&home)? {
+            launch_supervisor(
+                Command::new(app_binary().unwrap()).arg("--background"),
+                CREATE_NO_WINDOW,
+            )?;
+        }
     } else {
         server_binary()?;
         carbon_proto::windows::create_private_dir(&home).map_err(|e| e.to_string())?;
@@ -167,16 +190,13 @@ fn start() -> Result<(), String> {
         }
         register(&home, true)?;
         if !running(&home)? {
-            Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-                .arg("__serve-background")
-                .arg("--home")
-                .arg(&home)
-                .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            launch_supervisor(
+                Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                    .arg("__serve-background")
+                    .arg("--home")
+                    .arg(&home),
+                DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+            )?;
         }
     }
     let deadline = Instant::now() + Duration::from_secs(10);

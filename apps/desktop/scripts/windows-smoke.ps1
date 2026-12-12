@@ -52,7 +52,7 @@ function Test-StopDuringBackoff {
         Invoke-InstalledProgram $cli 'server stop'
         if (!$supervisor.WaitForExit(5000)) { throw 'Stop during restart backoff left a supervisor' }
         if ((Get-Content $receipt)[2] -ne "$childId") { throw 'Backoff restarted a stopped server' }
-        Invoke-InstalledProgram $cli 'server start'
+        & "$PSScriptRoot/../../cli/scripts/windows-ssh-test.ps1" -Cli $cli -Receipt $receipt
         $restarted = Wait-CarbonServer
         if ($restarted -eq $childId) { throw 'Explicit CLI start did not replace the crashed server' }
         Invoke-InstalledProgram $cli 'server stop'
