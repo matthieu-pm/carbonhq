@@ -360,7 +360,7 @@ mod tests {
             owner,
             &session,
             id,
-            if cfg!(windows) { "[Console]::WriteLine(\"{0} {1}\", [Console]::WindowHeight, [Console]::WindowWidth); ('shell-' + 'ready')\r".into() }
+            if cfg!(windows) { "'{0} {1}' -f [Console]::WindowHeight, [Console]::WindowWidth; ('shell-' + 'ready')\r".into() }
             else { "stty size; printf 'shell-%s\\n' ready\n".into() },
         )
         .await
