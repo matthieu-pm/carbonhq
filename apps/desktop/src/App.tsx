@@ -83,7 +83,7 @@ import { usePrMarks } from "@/hooks/usePrMarks";
 import { usePrReady } from "@/hooks/usePrReady";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
 import HandoffRow from "@/components/composer/HandoffRow";
-import HomeCards from "@/components/home/HomeCards";
+import HomeCards, { type ProfileHeatmap } from "@/components/home/HomeCards";
 import { trackFeature } from "@/lib/analytics";
 import { handoffActions } from "@/lib/handoff";
 import { prTabVisible, usePullRequest } from "@/hooks/usePullRequest";
@@ -4317,8 +4317,9 @@ function App() {
     working: busy,
   };
 
-  const activityCards = (
+  const activityCards = (heatmap?: ProfileHeatmap) => (
     <HomeCards
+      heatmap={heatmap}
       sessions={homeSessions}
       statusBySession={statusBySession}
       asking={askingSessions}
@@ -4388,7 +4389,7 @@ function App() {
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
-      home={{ open: activityOpen, cards: profileOpen ? null : activityCards }}
+      home={{ open: activityOpen, cards: profileOpen ? null : activityCards() }}
       panelLeft={panelSide === "left"}
       panelOpen={issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}
@@ -4890,8 +4891,7 @@ function App() {
     <LinkDialog />
     {profileOpen && (
       <ProfilePage profile={userProfile} onSave={saveProfile} onClose={closeSettings} rail={rail}
-        navigation={navigation} activity={activityCards} fullscreen={fullscreen} server={activeServer}
-        serverName={currentServer?.name ?? "Carbon server"} />
+        navigation={navigation} activity={activityCards} fullscreen={fullscreen} />
     )}
     {/* Mounted here rather than in the sidebar, which unmounts whole when it
         collapses and would take ⌘, with it. Not before idle, see

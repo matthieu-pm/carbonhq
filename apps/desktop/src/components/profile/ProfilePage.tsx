@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import type { ProfileHeatmap } from "@/components/home/HomeCards";
 import AppShell from "@/components/layout/AppShell";
 import WindowToolbar from "@/components/layout/WindowToolbar";
 import ProfileStats from "@/components/profile/ProfileStats";
@@ -8,21 +9,20 @@ import { UserAvatar } from "@/components/profile/ProfileMenu";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useProfileUsage } from "@/hooks/useProfileUsage";
 import { PROJECT_IMAGE_TYPES, readSquareImage } from "@/lib/projectAppearance";
-import type { ServerId } from "@/lib/transport";
 import { MAX_PROFILE_NAME_LENGTH, type UserProfile } from "@/lib/userProfile";
 
-export default function ProfilePage({ profile, onSave, onClose, rail, navigation, activity, fullscreen, server, serverName }: {
+export default function ProfilePage({ profile, onSave, onClose, rail, navigation, activity, fullscreen }: {
   profile: UserProfile;
   onSave: (profile: UserProfile) => Promise<void>;
   onClose: () => void;
   rail: ReactNode;
   navigation: ReactNode;
-  activity: ReactNode;
+  activity: (heatmap: ProfileHeatmap) => ReactNode;
   fullscreen: boolean;
-  server: ServerId;
-  serverName: string;
 }) {
+  const stats = useProfileUsage();
   const [editing, setEditing] = useState(false);
   // Counts openings, so a save landing after its dialog was cancelled and
   // reopened closes nothing: the new dialog holds edits of its own.
@@ -57,9 +57,9 @@ export default function ProfilePage({ profile, onSave, onClose, rail, navigation
             <UserAvatar profile={profile} className="size-24 text-4xl sm:size-28" />
             <h1 className="max-w-full text-2xl font-semibold [overflow-wrap:anywhere]">{profile.name || "Your profile"}</h1>
           </div>
-          <ProfileStats key={server} server={server} serverName={serverName} />
+          <ProfileStats {...stats} />
         </div>
-        <div className="mt-9 pb-14">{activity}</div>
+        <div className="mt-9 pb-14">{activity(stats.heatmap)}</div>
       </main>
       <Dialog open={editing} onOpenChange={setEditing}>
         <DialogContent className="max-w-[min(25rem,calc(100vw-2rem))]"
