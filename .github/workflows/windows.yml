@@ -18,6 +18,9 @@ on:
       - "apps/cli/tests/**"
       - "apps/desktop/src-tauri/src/orchestration/receipts.rs"
       - "apps/desktop/src-tauri/src/store.rs"
+      - "apps/desktop/src-tauri/src/accounts.rs"
+      - "apps/desktop/src-tauri/src/apps.rs"
+      - "apps/desktop/src-tauri/src/agent_updates.rs"
   pull_request:
     paths:
       - ".github/workflows/windows.yml"

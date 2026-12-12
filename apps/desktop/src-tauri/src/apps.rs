@@ -675,17 +675,58 @@ const TERMINAL: &str = "/System/Applications/Utilities/Terminal.app";
 /// silent. A `.command` file needs no permission at all.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn open_login_terminal(harness: Harness, cwd: String) -> Result<(), String> {
-    let binary = crate::binpath::agent_binary(harness).await;
-    let mut command = format!("{}{}", if cfg!(target_os = "windows") { "& " } else { "" }, sh_quote(&binary.to_string_lossy()));
-    for arg in harness.login_args() {
-        command.push(' ');
-        command.push_str(&sh_quote(arg));
-    }
-
-    run_in_terminal(&command, &cwd).await
+    run_agent_in_terminal(harness, harness.login_args(), &cwd).await
 }
 
-/// Runs one shell line in Terminal.app at `cwd`.
+/// Use the same executable as the session even when the terminal cannot find it.
+pub(crate) async fn run_agent_in_terminal(
+    harness: Harness,
+    args: &[&str],
+    cwd: &str,
+) -> Result<(), String> {
+    if !harness.names_a_cli() {
+        return Err(format!("{} is unavailable on this platform.", harness.label()));
+    }
+    let binary = crate::binpath::agent_binary(harness).await;
+    #[cfg(windows)]
+    if !binary.is_absolute() {
+        return Err(format!("Could not find {}. Check its installation.", harness.label()));
+    }
+    let line = agent_terminal_line(&binary, args);
+    run_in_terminal(&line, cwd).await
+}
+
+fn agent_terminal_line(binary: &Path, args: &[&str]) -> String {
+    let path = sh_quote(&crate::harness::agent_path(binary));
+    let executable = sh_quote(&binary.to_string_lossy());
+    #[cfg(windows)]
+    let mut line = format!("$env:PATH = {path}; & {executable}");
+    #[cfg(not(windows))]
+    let mut line = format!("PATH={path} {executable}");
+    for arg in args {
+        line.push(' ');
+        line.push_str(&sh_quote(arg));
+    }
+    line
+}
+
+#[cfg(windows)]
+fn encoded_powershell(command: &str, cwd: &str) -> String {
+    use base64::Engine;
+    let enter = if cwd.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Set-Location -LiteralPath {} -ErrorAction Stop\n",
+            sh_quote(cwd)
+        )
+    };
+    let script = format!("{enter}{command}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Runs a trusted shell line in Terminal.app or Windows PowerShell at `cwd`.
 ///
 /// **The caller owns what is in that line**, and every one of them composes it
 /// from a closed set — this harness's [`Harness::login_args`], or an
@@ -697,19 +738,8 @@ pub async fn open_login_terminal(harness: Harness, cwd: String) -> Result<(), St
 pub(crate) async fn run_in_terminal(command: &str, cwd: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use base64::Engine;
         use std::os::windows::process::CommandExt;
-        let enter = if cwd.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Set-Location -LiteralPath {} -ErrorAction Stop\n",
-                sh_quote(cwd)
-            )
-        };
-        let script = format!("{enter}{command}");
-        let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let encoded = encoded_powershell(command, cwd);
         let shell = windows_apps::powershell();
         Command::new(shell)
             .args([
@@ -821,6 +851,26 @@ mod tests {
     fn powershell_paths_stay_literal() {
         assert_eq!(powershell_quote(r"C:\Users\O'Brien\$project"), r"'C:\Users\O''Brien\$project'");
         assert_eq!(powershell_quote("'; $(throw 'bad'); '"), "'''; $(throw ''bad''); '''");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_runs_the_selected_login_outside_path() {
+        let dir = std::env::temp_dir().join(format!("O'Brien $agent {}", uuid::Uuid::now_v7()));
+        std::fs::create_dir(&dir).unwrap();
+        let binary = dir.join("claude.cmd");
+        std::fs::write(&binary, "@echo off\r\ncarbon-test-helper.cmd %*\r\n").unwrap();
+        std::fs::write(dir.join("carbon-test-helper.cmd"), "@echo %*\r\n").unwrap();
+        let command = crate::accounts::login_command(Harness::ClaudeCode, None, "console").unwrap();
+        let args = command.split_ascii_whitespace().skip(1).collect::<Vec<_>>();
+        let encoded = encoded_powershell(&agent_terminal_line(&binary, &args), "");
+        let output = Command::new(windows_apps::powershell())
+            .args(["-NoProfile", "-EncodedCommand", &encoded])
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "auth login --console");
     }
 
     /// The table is matched on exact file names, so an extension-less entry is

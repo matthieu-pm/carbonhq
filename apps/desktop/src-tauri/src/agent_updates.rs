@@ -103,29 +103,7 @@ pub async fn update_agent(harness: Harness) -> Result<Option<AgentUpdate>, Strin
 /// wants to watch it or answer something it asked.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn update_agent_in_terminal(harness: Harness) -> Result<(), String> {
-    if cfg!(windows) && harness == Harness::Fx {
-        return Err("Local fx is not supported on Windows yet".into());
-    }
-    let bin = binpath::agent_binary(harness).await;
-    // The enriched `PATH` rides the line: Terminal inherits launchd's when Carbon
-    // was opened from the Dock, where pi's `env node` and npm are not found.
-    #[cfg(not(windows))]
-    let mut line = format!(
-        "PATH={} {}",
-        crate::apps::sh_quote(&agent_path(&bin)),
-        crate::apps::sh_quote(&bin.to_string_lossy())
-    );
-    #[cfg(windows)]
-    let mut line = format!(
-        "$env:PATH = '{}'; & '{}'",
-        agent_path(&bin).replace('\'', "''"),
-        bin.to_string_lossy().replace('\'', "''")
-    );
-    for arg in update_args(harness) {
-        line.push(' ');
-        line.push_str(arg);
-    }
-    crate::apps::run_in_terminal(&line, "").await
+    crate::apps::run_agent_in_terminal(harness, update_args(harness), "").await
 }
 
 fn update_args(harness: Harness) -> &'static [&'static str] {
