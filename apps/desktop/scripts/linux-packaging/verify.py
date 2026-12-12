@@ -140,6 +140,7 @@ with tempfile.TemporaryDirectory() as temporary:
         sys.exit(0)
     output = release / "linux-artifacts"
     output.mkdir(exist_ok=True)
+    tag = os.environ.get("LINUX_BETA_TAG", f"v{config['version']}")
     platforms = {}
     for kind, package in packages.items():
         signature = Path(str(package) + ".sig")
@@ -147,7 +148,7 @@ with tempfile.TemporaryDirectory() as temporary:
             shutil.copy2(file, output / file.name)
         platforms[f"linux-{arch}-{kind}"] = {
             "signature": signature.read_text().strip(), "url":
-            f"https://github.com/matthieu-pm/carbonhq/releases/download/v{config['version']}/{package.name}"}
+            f"https://github.com/matthieu-pm/carbonhq/releases/download/{tag}/{package.name}"}
     manifest = {"version": config["version"], "platforms": platforms}
     (output / f"linux-{arch}.json").write_text(json.dumps(manifest, indent=2) + "\n")
     with (output / "SHA256SUMS").open("w") as checksums:

@@ -45,3 +45,27 @@ class LinuxPackagingTest(unittest.TestCase):
                     self.assertEqual((locales / "en-US.pak").read_text(), arch)
                     for name in ("LICENSE.txt", "carbon-helper", "libcef.so"):
                         self.assertEqual(Path(files[f"/usr/lib/carbon/cef/{name}"]).read_text(), arch)
+
+    def test_beta_versions_are_confined_to_linux_build(self):
+        repo = Path(__file__).resolve().parents[2]
+        desktop = repo / "apps/desktop"
+        script = desktop / "scripts/linux-packaging/beta.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src-tauri").mkdir()
+            for name in ("package.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock",
+                         "src-tauri/tauri.conf.json", "src-tauri/tauri.cli.conf.json"):
+                shutil.copyfile(desktop / name, root / name)
+            command = [sys.executable, script, "prepare"]
+            for tag in ("v1.2.3-beta.1", "linux-v1.2.3", "linux-v1.2.3-beta.01"):
+                result = subprocess.run([*command, tag], cwd=root, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+            subprocess.run([*command, "linux-v1.2.3-beta.4"], cwd=root, check=True)
+            for name in ("package.json", "src-tauri/tauri.conf.json"):
+                self.assertEqual(json.loads((root / name).read_text())["version"], "1.2.3-beta.4")
+            for name in ("src-tauri/Cargo.toml", "src-tauri/Cargo.lock"):
+                self.assertIn('name = "carbon"\nversion = "1.2.3-beta.4"', (root / name).read_text())
+            overlay = json.loads((root / "src-tauri/tauri.cli.conf.json").read_text())
+            self.assertEqual(overlay["version"], "1.2.3")
+            self.assertEqual(overlay["bundle"]["linux"]["rpm"]["release"], "0.beta.4")
+            self.assertEqual(overlay["bundle"]["externalBin"], ["target/cli/carbon-cli"])

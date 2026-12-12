@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/linux-desktop.yml'
+      - '.github/workflows/release-linux-beta.yml'
       - '.github/scripts/*linux*'
       - 'apps/desktop/**'
       - 'apps/cli/**'
@@ -80,6 +81,12 @@ jobs:
         run: xvfb-run -a /usr/bin/python3 -B -m unittest
       - name: Build native CLI sidecar
         run: bash apps/desktop/scripts/linux-packaging/build-cli.sh '${{ matrix.target }}'
+      - name: Set the Linux beta version in this checkout
+        if: inputs.release && startsWith(github.ref, 'refs/tags/linux-v')
+        working-directory: apps/desktop
+        run: |
+          python3 scripts/linux-packaging/beta.py prepare "$GITHUB_REF_NAME"
+          echo "LINUX_BETA_TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
       - name: Build desktop and Chromium helper
         working-directory: apps/desktop
         run: |
@@ -98,6 +105,9 @@ jobs:
           pnpm tauri bundle --ci --no-sign --target "$TARGET" --features cef --bundles deb,rpm,appimage --config src-tauri/tauri.cli.conf.json --config "$release/cef-package.conf.json"
           bash scripts/linux-packaging/repack-appimage.sh "$release/bundle/appimage"
           find "$release/bundle" -mindepth 2 -maxdepth 2 -type d -exec rm -r {} +
+          if [[ -n ${LINUX_BETA_TAG:-} ]]; then
+            python3 scripts/linux-packaging/beta.py package "$LINUX_BETA_TAG" "$release/bundle"
+          fi
       - name: Test Ubuntu installation and removal
         run: |
           scripts="$PWD/apps/desktop/scripts/linux-packaging"
@@ -150,5 +160,6 @@ jobs:
         if: inputs.release
         with:
           name: linux-desktop-${{ matrix.arch }}
+          compression-level: 0
           path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/linux-artifacts/*
           if-no-files-found: error
