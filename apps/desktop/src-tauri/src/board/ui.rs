@@ -1362,6 +1362,28 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pdf_attachment_previews_a_long_unicode_path() -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let board = scratch::open();
+        let mut folder = board.dir.clone();
+        while folder.as_os_str().encode_wide().count() <= 260 {
+            folder.push("project with nested attachments");
+        }
+        std::fs::create_dir_all(&folder)?;
+        let source = folder.join("Résumé 東京.pdf");
+        let original = include_bytes!("../fixtures/board-preview.pdf");
+        std::fs::write(&source, original)?;
+        pdf_preview(&source).await;
+        let bytes = std::fs::read(preview_path(&source))?;
+        let preview = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)?;
+        assert_eq!((preview.width(), preview.height()), (1200, 600));
+        assert_eq!(std::fs::read(source)?, original);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn pdf_attachment_survives_preview_failure() -> Result<()> {
         let board = scratch::open();
