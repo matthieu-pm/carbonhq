@@ -215,7 +215,8 @@ async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
     let (read_half, mut write_half) = tokio::io::split(stream);
 
     let mut line = String::new();
-    BufReader::new(read_half.take(MAX_LINE))
+    let mut reader = BufReader::new(read_half.take(MAX_LINE));
+    reader
         .read_line(&mut line)
         .await
         .context("could not read the request")?;
@@ -228,6 +229,16 @@ async fn handle_from(stream: local::Stream, app: &Sink) -> Result<()> {
     let response = match refusal(&line) {
         Some(error) => Response::error(error),
         None => match serde_json::from_str::<Envelope>(&line) {
+            // A caller's shell tool can give up long before the wait's own
+            // timeout; nothing then would read the answer, so stop polling.
+            // Safe only because no client half-closes after its request.
+            Ok(Envelope { request: request @ Request::WaitSession(_), .. }) => {
+                let mut byte = [0u8; 1];
+                tokio::select! {
+                    answered = route(request, app) => answered.unwrap_or_else(|e| Response::error(format!("{e:#}"))),
+                    _ = reader.read(&mut byte) => return Ok(()),
+                }
+            }
             Ok(envelope) => match route(envelope.request, app).await {
                 Ok(response) => response,
                 // Reported rather than logged: the caller is an agent, and this

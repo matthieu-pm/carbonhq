@@ -497,8 +497,13 @@ carbon session wait <session-id> --timeout 60         # until its turn ends
 message names its sender in `from`; a tool result joins its call on `callId`.
 Subagent work is left out. Pages hold 20 items by default (`--limit`, up to
 100). Items are cut at 4000 characters by default (`--max-chars`, up to 50000),
-and a cut item says `"truncated": true`. To read one cut item whole, read again
-with `--after <its position - 1> --limit 1 --max-chars 50000`.
+and a cut item says `"truncated": true`. To read more of one cut item, read
+again with `--after <its position - 1> --limit 1 --max-chars 50000`, adding
+`--activity` when it is a tool call or result. Past 50000 characters the rest
+stays out of reach.
+
+A message the user edited and ran again leaves both versions in the
+transcript, the old one first, and nothing marks it as replaced.
 
 Keep `nextPosition` from each page. Pass it as `--after` for the next page while
 `hasMore` is true, and later to read only what is new since. Keep reads small:
@@ -507,8 +512,10 @@ a page of activity can be long, and it lands in your context.
 `wait` returns when the session's current turn ends, at once if none is running.
 It prints `status`, `lastTurn` (`success`, `error` or `interrupted`) and a
 `position` to read from with `--after`. A message you just sent counts as work
-still to come, so `send` then `wait` waits for the turn your message starts. It
-returns early with the cards in `questions` when a question or permission card
+still to come, so `send` then `wait` waits for the turn your message starts,
+unless the session is settled: its mail waits until it is brought back. A message
+whose delivery failed starts no turn, so check `carbon session delivery` when
+`wait` answers sooner than you expected. It returns early with the cards in `questions` when a question or permission card
 blocks the session: only a person can answer those. A timeout (`timedOut: true`,
 default 60s, up to 600) leaves the turn running. Your own shell tool may give up
 first, so keep `--timeout` under its limit and call again. A background task the

@@ -105,6 +105,10 @@ Each item carries a `position`, its `kind` (`user`, `assistant`, `tool_call`, `t
 
 `wait` blocks until the session's current turn ends, then prints JSON: `status`, `lastTurn` (`success`, `error` or `interrupted`), `timedOut`, `questions` and `position`. A session with no turn running answers at once. A message you just sent counts as work to come, so `send` followed by `wait` waits for the turn the message starts. A question or permission card returns the wait early, with the cards in `questions`; answer them in the session. `--timeout` is in seconds, 0 to 600, default 60. Timing out does not stop the turn. Through another machine a wait answers after 100 seconds at most, so call it again.
 
+A message to a settled session waits until the session is brought back, so it does not hold a wait open. A message whose delivery failed starts no turn; check it with `carbon session delivery`.
+
+A message the user edited and ran again leaves both versions in what `read` returns, the old one first.
+
 A turn ending does not mean every background task has. A task the agent started in the background can open a new turn after the wait returns.
 
 ## Send a message
