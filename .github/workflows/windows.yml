@@ -18,6 +18,7 @@ on:
       - "apps/cli/tests/**"
       - "apps/desktop/src-tauri/src/orchestration/receipts.rs"
       - "apps/desktop/src-tauri/src/store.rs"
+      - "apps/desktop/src-tauri/src/session.rs"
       - "apps/desktop/src-tauri/src/board/pdf_windows.rs"
       - "apps/desktop/src-tauri/src/spaces_images.rs"
       - "apps/desktop/src-tauri/src/files.rs"

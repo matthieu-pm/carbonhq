@@ -801,8 +801,22 @@ impl SessionManager {
     }
 
     /// Takes the live child out, leaving the slot empty for the next send.
+    #[cfg(not(windows))]
     async fn take(&self, id: &str) -> Option<Session> {
         self.existing(id).await?.lock().await.take()
+    }
+
+    /// Keep a new send from registering its job under the same id during shutdown.
+    #[cfg(windows)]
+    async fn stop_windows_tree(&self, id: &str) -> Result<()> {
+        let Some(slot) = self.existing(id).await else { return Ok(()) };
+        let mut guard = slot.lock().await;
+        if let Some(session) = guard.take() {
+            session.kill_tree().await?;
+        } else {
+            PROCESS_TREES.lock().unwrap().remove(id);
+        }
+        Ok(())
     }
 
     /// Routes a prompt to a session: spawns a new child, reuses a live one, or
@@ -1756,12 +1770,14 @@ impl SessionManager {
     pub(crate) async fn cancel_task_work(&self, id: &str, app: &Sink) -> Result<()> {
         let Some(slot) = self.existing(id).await else { return Ok(()); };
         let mut guard = slot.lock().await;
-        if let Some(session) = guard.take() {
-            session.queued.lock().await.clear();
-            publish_queue(id, &session.queued, app).await;
-            session.kill_tree().await?;
-        }
-        Ok(())
+        let Some(session) = guard.take() else {
+            #[cfg(windows)]
+            PROCESS_TREES.lock().unwrap().remove(id);
+            return Ok(());
+        };
+        session.queued.lock().await.clear();
+        publish_queue(id, &session.queued, app).await;
+        session.kill_tree().await
     }
 
     /// Copies a session onto a new id, to be continued separately from the one
@@ -2323,6 +2339,9 @@ impl SessionManager {
             }
         }
 
+        #[cfg(windows)]
+        self.stop_windows_tree(session_id).await?;
+        #[cfg(not(windows))]
         if let Some(session) = self.take(session_id).await {
             session.kill().await?;
         }
@@ -2362,16 +2381,18 @@ impl SessionManager {
     }
 
     pub async fn settle(&self, session_id: &str) -> Result<()> {
+        #[cfg(not(windows))]
         let running = self.take(session_id).await;
         crate::surfaces::forget(session_id);
         // The tabs close whatever the kill answered: the session is already
         // out of the map, so nothing would come back to close them.
+        #[cfg(not(windows))]
         let killed = match running {
             Some(session) => session.kill_tree().await,
             None => Ok(()),
         };
         #[cfg(windows)]
-        PROCESS_TREES.lock().unwrap().remove(session_id);
+        let killed = self.stop_windows_tree(session_id).await;
         #[cfg(all(feature = "cef", any(target_os = "macos", windows)))]
         if !crate::is_server() {
             crate::cef::close_session(session_id);
@@ -3656,14 +3677,11 @@ impl Session {
     /// anything spawned during a pi or fx graceful exit is missed.
     pub async fn kill_tree(self) -> Result<()> {
         #[cfg(windows)]
-        let session_id = self.id.clone();
+        let _jobs = PROCESS_TREES.lock().unwrap().remove(&self.id);
         if let Some(root) = self.child.id() {
             crate::local_servers::kill_descendants(root).await;
         }
-        let result = self.kill().await;
-        #[cfg(windows)]
-        PROCESS_TREES.lock().unwrap().remove(&session_id);
-        result
+        self.kill().await
     }
 }
 
@@ -4747,6 +4765,39 @@ mod tests {
 
         let same = tokio::time::timeout(Duration::from_millis(50), manager.stop_task("busy", "t")).await;
         assert!(same.is_err(), "ran over its own session's send");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_cleanup_reaps_retired_generations_and_spares_the_next_one() {
+        use crate::local_servers::{powershell, ProcessTree};
+        use std::time::Duration;
+        use tokio::time::timeout;
+
+        let manager = SessionManager::default();
+        let id = uuid::Uuid::new_v4().to_string();
+        let slot = manager.slot(&id).await;
+        let spawn = || {
+            let child = powershell("Start-Sleep -Seconds 60").kill_on_drop(true).spawn().unwrap();
+            let job = ProcessTree::new(child.id().unwrap()).unwrap();
+            PROCESS_TREES.lock().unwrap().entry(id.clone()).or_default().push(Arc::new(job));
+            child
+        };
+        let sending = slot.lock().await;
+        let mut first = spawn();
+        let mut cleanup = Box::pin(manager.stop_windows_tree(&id));
+        assert!(timeout(Duration::from_millis(50), &mut cleanup).await.is_err());
+        let mut second = spawn();
+        drop(sending);
+        cleanup.await.unwrap();
+        let mut next = spawn();
+        timeout(Duration::from_secs(5), async {
+            first.wait().await.unwrap();
+            second.wait().await.unwrap();
+        }).await.unwrap();
+        assert!(next.try_wait().unwrap().is_none());
+        manager.stop_windows_tree(&id).await.unwrap();
+        timeout(Duration::from_secs(5), next.wait()).await.unwrap().unwrap();
     }
 
     /// Drives the real capture through the counter that decides whether a
