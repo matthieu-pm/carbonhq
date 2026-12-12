@@ -199,9 +199,9 @@ Codex's own UI names three combinations. Carbon's stances land on them:
 
 | Carbon | Codex | wire |
 |---|---|---|
-| Ask every time | Ask for approval | `untrusted` + `workspace-write` |
+| Ask | Ask for approval | `untrusted` + `workspace-write` |
 | Auto | Approve for me | `on-request` + `workspace-write` |
-| Bypass permissions | Full access | `never` + `danger-full-access` |
+| Full access | Full access | `never` + `danger-full-access` |
 
 `Don't ask` has no Codex label of its own — it is "approve for me" with the
 asking turned off, still inside the same sandbox. **Plan is hidden for Codex**:

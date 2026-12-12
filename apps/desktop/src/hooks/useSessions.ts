@@ -374,6 +374,7 @@ export function useSessions() {
     // The branch a switch is waiting on the user to confirm, because the tree
     // has uncommitted changes. Null when nothing is pending.
     const [pendingBranch, setPendingBranch] = useState<string | null>(null);
+    const [worktreeBase, setWorktreeBase] = useState<string | null>(null);
     const [useWorktree, setUseWorktreeState] = useState(() => prefs.useWorktree);
     // The server the composer talks to: the open session's, else the picked
     // project's. Models and agent availability are read from it.
@@ -748,6 +749,7 @@ const retagSpace = async (from: string, to: string | null) => {
 const handleSelectProject = (path: string | null) => {
   pickedProject.current = true;
   if (path !== projectPath) {
+    setWorktreeBase(null);
     setPendingBranch(null);
     setBranch(null);
     setBranches(null);
@@ -956,8 +958,6 @@ const handleSendMsg = async (
   // that draws it is handed these rather than describing its paths a second
   // time. The wire still takes paths alone.
   attachments: Attachment[] = [],
-  // Where a new session's worktree starts, from a draft `carbon draft new
-  // --base` saved. Nothing in the composer sets one.
   baseRef: string | null = null,
   target?: { id: string; isNew: boolean; pick: typeof composerPick; canvas?: CanvasFile },
   // What Ask marked, sent as the message's pill.
@@ -1530,6 +1530,7 @@ const handleNewSession = () => {
   setPermissionModeState(prefs.permissionMode);
   setFastState(prefs.fast);
   setUseWorktreeState(prefs.useWorktree);
+  setWorktreeBase(null);
   setBranch(branches?.current ?? null);
 };
 
@@ -1581,6 +1582,7 @@ const restoreDraftControls = (draft: Draft) => {
   restoreSessionControls({ ...draft, sessionId: draft.id });
   setUseWorktreeState(draft.useWorktree);
   handleSelectProject(draft.projectPath);
+  setWorktreeBase(draft.base ?? null);
 };
 
 /// Answers whether the reader ended up on the session they asked for, which is
@@ -3609,6 +3611,6 @@ const fastNote = useSessionDerived(selectedSessionId, fastNotice);
 
 const contextUsage = useSessionDerived(selectedSessionId, contextUsageOf, similar);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, machineProjects, projectPath, branches, branch, useWorktree, busy, backgroundTasks, liveTaskIds, tasksBySession, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, machineProjects, projectPath, branches, branch, worktreeBase, setWorktreeBase, useWorktree, busy, backgroundTasks, liveTaskIds, tasksBySession, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

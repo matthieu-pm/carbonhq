@@ -175,6 +175,7 @@ function Demo() {
   const [permissionMode, setPermissionMode] = useState<ApprovalPolicy>("auto");
   const [projectPath, setProjectPath] = useState<string | null>(PROJECTS[0].path);
   const [useWorktree, setUseWorktree] = useState(false);
+  const [base, setBase] = useState<string | null>(null);
   const [branch, setBranch] = useState("main");
   const [harness, setHarness] = useState<Harness>("claude_code");
   const [sessions] = useState(() => ({
@@ -272,9 +273,9 @@ function Demo() {
                   projectPath={projectPath}
                   onSelectProject={setProjectPath}
                   onAttachProject={() => {}}
-                  branches={{ current: branch, branches: ["main", "release", "feature-0"], defaultBase: "origin/main", dirty: 0 }}
-                  branch={branch}
-                  onSelectBranch={setBranch}
+                  branches={{ current: branch, branches: ["main", "release", "feature-0"], worktreeBases: ["main", "release", "feature-0", "origin/main", "origin/release"], defaultBase: "origin/main", dirty: 0 }}
+                  branch={useWorktree ? base : branch}
+                  onSelectBranch={useWorktree ? setBase : setBranch}
                   onOpenBranches={() => {}}
                   pendingBranch={null}
                   onConfirmBranchSwitch={() => {}}

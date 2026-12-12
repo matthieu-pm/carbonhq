@@ -26,9 +26,8 @@ pub struct BranchList {
     /// `None` on a detached HEAD, and for a directory that isn't a repo.
     pub current: Option<String>,
     pub branches: Vec<String>,
-    /// What a `-w` worktree forks from, resolved the way the CLI resolves it.
-    /// Shown in place of the branch picker in worktree mode, where the picked
-    /// branch has no effect. `None` when the repo has no remote.
+    pub worktree_bases: Vec<String>,
+    /// The default worktree base. Without a remote the session starts at HEAD.
     pub default_base: Option<String>,
     /// Uncommitted changes, counted for the switch dialog's "you have N
     /// changes". Zero switches without asking.
@@ -101,8 +100,10 @@ pub async fn list_branches(cwd: &str) -> Result<BranchList, Fail> {
     };
 
     let current = head_branch(cwd).await;
+    let (branches, worktree_bases) = offered_branches(&raw, current.as_deref());
     Ok(BranchList {
-        branches: offered_branches(&raw, current.as_deref()),
+        branches,
+        worktree_bases,
         current,
         default_base: default_base(cwd).await,
         dirty: dirty_count(cwd).await,
@@ -411,7 +412,7 @@ fn count_changes(raw: &str) -> u32 {
 /// A local branch whose upstream is `[gone]` was deleted on GitHub, usually by a
 /// merge, so it is dropped — unless it is checked out, since the picker must
 /// still name where the tree is. An `origin` branch with no local twin is kept.
-fn offered_branches(raw: &str, current: Option<&str>) -> Vec<String> {
+fn offered_branches(raw: &str, current: Option<&str>) -> (Vec<String>, Vec<String>) {
     let mut local = Vec::new();
     let mut remote = Vec::new();
 
@@ -428,6 +429,11 @@ fn offered_branches(raw: &str, current: Option<&str>) -> Vec<String> {
         }
     }
 
+    // Checkout can infer a tracking branch. A worktree needs a resolvable ref,
+    // and origin/main and main can point to different commits.
+    let mut bases = local.clone();
+    bases.extend(remote.iter().map(|name| format!("origin/{name}")));
+
     // A local branch hidden as gone still owns its name, so the remote side
     // can't offer it again either — checking it out would hit the local one.
     let locals: std::collections::HashSet<_> = raw
@@ -438,7 +444,7 @@ fn offered_branches(raw: &str, current: Option<&str>) -> Vec<String> {
 
     local.extend(remote);
     local.sort();
-    local
+    (local, bases)
 }
 
 fn parse_branches(raw: &str) -> Vec<String> {
@@ -1988,10 +1994,9 @@ mod tests {
                    refs/remotes/origin/main\t\n\
                    refs/remotes/origin/pushed-elsewhere\t\n";
 
-        assert_eq!(
-            offered_branches(raw, Some("here")),
-            vec!["here", "local-only", "main", "pushed-elsewhere"],
-        );
+        let (branches, bases) = offered_branches(raw, Some("here"));
+        assert_eq!(branches, vec!["here", "local-only", "main", "pushed-elsewhere"]);
+        assert_eq!(bases, vec!["main", "local-only", "here", "origin/main", "origin/pushed-elsewhere"]);
     }
 
     #[test]
@@ -3259,6 +3264,12 @@ mod tests {
 
         let list = fetch_branches(at).await.unwrap();
         assert_eq!(list.branches, sorted(vec!["fresh".into(), here]));
+
+        assert!(list.worktree_bases.contains(&"origin/fresh".to_string()));
+        assert!(!list.worktree_bases.contains(&"fresh".to_string()));
+        let tree = create_worktree(at, "remote-base", "origin/fresh").await.unwrap();
+        assert_eq!(resolve_commit(&tree, "HEAD").await, resolve_commit(at, "origin/fresh").await);
+        assert_ne!(current_branch(at).await.as_deref(), Some("fresh"));
 
         let list = checkout_branch(at, "fresh", false).await.unwrap();
         assert_eq!(list.current.as_deref(), Some("fresh"));

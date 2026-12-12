@@ -13,8 +13,8 @@ A worktree session runs in its own checkout of your repository, on its own branc
   <Step title="Open a new task">
     Press `⌘N`, then pick a project in the composer.
   </Step>
-  <Step title="Turn on Worktree">
-    Flip the **Worktree** switch in the composer's control row, or press `⌘⇧T`. The branch picker gives way to the base, for example "from origin/main".
+  <Step title="Choose a starting branch">
+    Click **…** in the composer and turn on **New worktree** (`⌘⇧T`). Open **Branch** to choose a different starting point.
   </Step>
   <Step title="Send">
     Carbon creates the worktree and the agent starts inside it.
@@ -38,10 +38,9 @@ The session's Changes, Files and PR tabs all read the worktree, not the project'
 
 ## What it starts from
 
-A new worktree starts from your remote's default branch, `origin/main` or whatever `origin` names as default, not from the branch you have checked out. Uncommitted work and local commits in your main checkout are not in it.
+Carbon uses the default branch on `origin`, usually `origin/main`. Without a remote, it starts at `HEAD`.
 
-- **Claude Code** fetches first, so the base is the latest `origin/main`. If the fetch fails, it starts from your local `HEAD`.
-- **Codex, pi, fx and Grok** start from `origin/main` as your clone last fetched it; Carbon does not fetch. A repo with no remote starts from `HEAD`.
+You can choose a local or remote branch in **Additional settings → Branch**. For example, pick `main` to include commits you haven't pushed, or `origin/main` to use the remote branch as of the last fetch. Your current checkout stays in place. Uncommitted changes stay there too.
 
 ## Set up every new worktree
 

@@ -127,8 +127,7 @@ export default function ModelLibraryDialog({
                   // The whole row is the target, and it carries the switch role
                   // itself — a real `Switch` here would be a button inside a
                   // button, which is invalid and gives the row two hit areas
-                  // where the reader sees one. Same bargain `WorktreeToggle`
-                  // makes with its own hand-drawn track.
+                  // where the reader sees one.
                   <button
                     key={model.id}
                     type="button"

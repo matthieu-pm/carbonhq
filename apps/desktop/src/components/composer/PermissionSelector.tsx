@@ -31,8 +31,8 @@ import type { ApprovalPolicy, Harness } from "@/types/events";
 /// removed — it applied edits without asking while still asking about
 /// commands, a promise too narrow to fit on a button beside `auto`.
 const MODES: { id: ApprovalPolicy; label: string; icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
-  { id: "bypassPermissions", label: "Bypass permissions", icon: ShieldSlashGlyph18 },
-  { id: "manual", label: "Ask every time", icon: Hand2Glyph18 },
+  { id: "bypassPermissions", label: "Full access", icon: ShieldSlashGlyph18 },
+  { id: "manual", label: "Ask", icon: Hand2Glyph18 },
   { id: "plan", label: "Plan", icon: TasksGlyph18 },
   { id: "auto", label: "Auto", icon: ShieldCheckGlyph18 },
 ];

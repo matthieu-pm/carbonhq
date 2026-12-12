@@ -18,8 +18,7 @@ export type Draft = {
   permissionMode: ApprovalPolicy;
   fast: boolean;
   useWorktree: boolean;
-  /// Where the worktree starts, from `carbon draft new --base`. The composer
-  /// never sets one, and carries it through to the send.
+  /// A worktree base can also be a session ID from `carbon draft new --base`.
   base?: string | null;
   created: string;
 };
