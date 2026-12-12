@@ -29,11 +29,15 @@ export default function ProjectSelector({
   value,
   onSelect,
   onAttached,
+  headline = false,
 }: {
   projects: Project[];
   value: string | null;
   onSelect: (path: string) => void;
   onAttached: (server: ServerId, list: Project[]) => void;
+  /// Draws the trigger as the project's name inside the new-task headline
+  /// rather than as a toolbar button. The menu is the same either way.
+  headline?: boolean;
 }) {
   const [attaching, setAttaching] = useState(false);
   const onAttach = () => setAttaching(true);
@@ -96,24 +100,33 @@ export default function ProjectSelector({
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="max-w-40 gap-1.5 px-1.5 text-ui text-muted-foreground"
-              >
-                {/* Same slot and same size as the branch picker's glyph beside it —
-                    the row reads as one set of controls or as three unrelated ones.
-                    Filled, since lucide draws a folder as an outline and at 14px the
-                    open shape reads as a shard rather than a folder. */}
-                <Folder className="size-3.5 shrink-0 fill-current" />
-                <span className="truncate">
+              {headline ? (
+                <button
+                  type="button"
+                  className="cursor-pointer rounded-sm underline decoration-dotted decoration-1 underline-offset-[0.2em] decoration-muted-foreground/50 transition-colors outline-none hover:text-muted-foreground aria-expanded:text-muted-foreground"
+                >
                   {value ? basename(displayPath(value)) : "Attach project"}
-                  {value && serverOfPath(value) !== LOCAL && (
-                    <span className="text-muted-foreground/50">-{serverName(serverOfPath(value))}</span>
-                  )}
-                </span>
-              </Button>
+                </button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="max-w-40 gap-1.5 px-1.5 text-ui text-muted-foreground"
+                >
+                  {/* Same slot and same size as the branch picker's glyph beside it —
+                      the row reads as one set of controls or as three unrelated ones.
+                      Filled, since lucide draws a folder as an outline and at 14px the
+                      open shape reads as a shard rather than a folder. */}
+                  <Folder className="size-3.5 shrink-0 fill-current" />
+                  <span className="truncate">
+                    {value ? basename(displayPath(value)) : "Attach project"}
+                    {value && serverOfPath(value) !== LOCAL && (
+                      <span className="text-muted-foreground/50">-{serverName(serverOfPath(value))}</span>
+                    )}
+                  </span>
+                </Button>
+              )}
             </DropdownMenuTrigger>
           </TooltipTrigger>
           {/* The chord steps to the next project rather than opening this menu,

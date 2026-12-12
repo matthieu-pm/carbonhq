@@ -85,6 +85,7 @@ import { usePrReady } from "@/hooks/usePrReady";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
 import HandoffRow from "@/components/composer/HandoffRow";
 import HomeCards, { type ProfileHeatmap } from "@/components/home/HomeCards";
+import NewTaskHeading from "@/components/home/NewTaskHeading";
 import { trackFeature } from "@/lib/analytics";
 import { handoffActions } from "@/lib/handoff";
 import { prTabVisible, usePullRequest } from "@/hooks/usePullRequest";
@@ -3693,6 +3694,14 @@ function App() {
       busy={busy}
       sessionId={composerKey}
       isNewTask={!shownSession}
+      heading={
+        <NewTaskHeading
+          projects={spaceProjects}
+          projectPath={projectPath}
+          onSelectProject={handleSelectProject}
+          onAttachProject={(server, list) => handleAttachProject(server, list, space)}
+        />
+      }
       target={composerTarget}
       issuesConnected={issuesConnected}
       issueTrackers={integrations.connected}

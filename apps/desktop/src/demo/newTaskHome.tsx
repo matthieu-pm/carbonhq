@@ -5,6 +5,7 @@ import { useLocalStorage } from "@/hooks/useLocalStorage";
 import ChatInput from "@/components/ChatInput";
 import ComposerToolbar from "@/components/composer/ComposerToolbar";
 import HomeCards from "@/components/home/HomeCards";
+import NewTaskHeading from "@/components/home/NewTaskHeading";
 import AppShell from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,6 +28,8 @@ import "../App.css";
 /// the column, which is what the cards' container query answers to, and
 /// **Sessions** switches between a busy index, a thin one and none — the last
 /// being a first run or an empty profile, where every card draws its empty state.
+/// **No project** clears the pick, which turns the headline's question into
+/// "Build what's next".
 
 const DAY = 86_400_000;
 const now = Date.now();
@@ -199,6 +202,13 @@ function Demo() {
               <Button size="sm" variant="ghost" onClick={() => setSidebar((value) => !value)}>
                 {sidebar ? "Hide sidebar" : "Show sidebar"}
               </Button>
+              <Button
+                size="sm"
+                variant={projectPath ? "ghost" : "secondary"}
+                onClick={() => setProjectPath((path) => (path ? null : PROJECTS[0].path))}
+              >
+                No project
+              </Button>
               {(Object.keys(COUNTS) as (keyof typeof COUNTS)[]).map((key) => (
                 <Button
                   key={key}
@@ -224,6 +234,14 @@ function Demo() {
           footer={
             <ChatInput
               isNewTask
+              heading={
+                <NewTaskHeading
+                  projects={PROJECTS}
+                  projectPath={projectPath}
+                  onSelectProject={setProjectPath}
+                  onAttachProject={() => {}}
+                />
+              }
               onSend={(message) => setSent(message)}
               cwd={projectPath}
               sessions={list}

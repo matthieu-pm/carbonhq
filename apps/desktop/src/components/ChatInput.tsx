@@ -199,6 +199,8 @@ type ChatInputProps = {
   /// and the toolbar, dictation and Send share the row under it — in a session
   /// the toolbar sits below the card and Send rides the text's line.
   isNewTask?: boolean;
+  /// Drawn above the card on a new task: the home's headline.
+  heading?: ReactNode;
   /// The title of the session this box sends into, named in the placeholder.
   /// Only while a split view is up: one composer under several transcripts is
   /// one box that can send into the wrong session, so the box says where
@@ -241,25 +243,6 @@ const SWAP_ICON =
   "col-start-1 row-start-1 transition-[opacity,filter,scale] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-[0px] motion-reduce:transition-opacity";
 const SWAP_IN = "scale-100 opacity-100 blur-[0px]";
 const SWAP_OUT = "scale-[0.25] opacity-0 blur-[4px]";
-
-// The file is the source, so editing the logo needs no change here — but an
-// <img> paints the file's own fill and this has to take the page's text color.
-// So it is a mask over a `currentColor` background: the SVG supplies the shape,
-// the CSS supplies the ink. Prefixed as well as not, for the older WebKit a
-// Linux build runs on.
-const WORDMARK_MASK = {
-  maskImage: "url(/assets/carbon-logo.svg)",
-  WebkitMaskImage: "url(/assets/carbon-logo.svg)",
-  maskSize: "contain",
-  WebkitMaskSize: "contain",
-  maskRepeat: "no-repeat",
-  WebkitMaskRepeat: "no-repeat",
-  // `contain` + `left` is what makes the box tolerant of a redrawn logo: the
-  // mark fits inside it at whatever aspect ratio the file has, rather than
-  // being stretched to a ratio hardcoded here.
-  maskPosition: "left",
-  WebkitMaskPosition: "left",
-} as const;
 
 /// What the `/` picker says instead of nothing. Names no agent: it is drawn for
 /// fx, which publishes none at all, and for a Codex session with no skills
@@ -305,6 +288,7 @@ export default function ChatInput({
   sessionId = null,
   draftKey = sessionId,
   isNewTask = false,
+  heading,
   target = null,
   placeholder,
   error = null,
@@ -946,19 +930,8 @@ export default function ChatInput({
           submit();
         }}
       >
-        {/* Decoration, so it is hidden from assistive tech. Sits on the form
-            edge like the toolbar and the text below it. Height-sized so the
-            mark scales with the layout rather than with a viewBox nobody
-            reading this file should have to hold in their head. */}
-        {isNewTask && !floating && (
-          <div
-            aria-hidden
-            style={WORDMARK_MASK}
-            // `ml-1`: the card's corner is round, so a mark flush with its edge
-            // reads as hanging off it.
-            className="mb-4 ml-1 h-5 w-30 bg-current text-foreground"
-          />
-        )}
+        {/* Inside the form so it shares the composer's column and centre. */}
+        {isNewTask && !floating && heading}
 
         {floating ? (notice ?? pending) && <div className="px-2 pt-2">{notice ?? pending}</div> : (notice ?? pending)}
 
