@@ -1285,8 +1285,16 @@ async fn pdf_preview(file: &std::path::Path) {
     {
         let input = file.to_owned();
         let run = tokio::task::spawn_blocking(move || super::pdf_windows::render(&input));
-        if let Ok(Ok(Ok(bytes))) = tokio::time::timeout(std::time::Duration::from_secs(15), run).await {
-            let _ = crate::store::write_private_atomic(&preview_path(file), &bytes);
+        let preview: Result<()> = async {
+            let rendered = tokio::time::timeout(std::time::Duration::from_secs(15), run)
+                .await
+                .context("render timed out")?;
+            let bytes = rendered.context("render worker failed")??;
+            crate::store::write_private_atomic(&preview_path(file), &bytes).context("save preview")
+        }
+        .await;
+        if let Err(error) = preview {
+            eprintln!("[board PDF preview] {error:#}");
         }
         return;
     }

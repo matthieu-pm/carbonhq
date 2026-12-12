@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use windows::{
@@ -38,16 +38,21 @@ pub(super) fn render(path: &Path) -> Result<Vec<u8>> {
         std::fs::OpenOptions::new()
             .read(true)
             .share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ),
-    )?;
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }?;
+    )
+    .context("open PDF")?;
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.context("initialize WinRT")?;
     let _apartment = Apartment;
     let path = crate::atoms::windows_fs::wide_path(path)?;
     let input: IRandomAccessStream = unsafe {
         CreateRandomAccessStreamOnFile(PCWSTR(path.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0)
-    }?;
-    let document = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
+    }
+    .context("open Windows file stream")?;
+    let document = PdfDocument::LoadFromStreamAsync(&input)
+        .context("start PDF loader")?
+        .join()
+        .context("load PDF document")?;
     ensure!(document.PageCount()? > 0, "The PDF has no pages.");
-    let page = document.GetPage(0)?;
+    let page = document.GetPage(0).context("open first page")?;
     let size = page.Size()?;
     ensure!(
         size.Width.is_finite() && size.Height.is_finite() && size.Width > 0.0 && size.Height > 0.0,
@@ -58,8 +63,10 @@ pub(super) fn render(path: &Path) -> Result<Vec<u8>> {
     options.SetDestinationWidth((size.Width * scale).round().max(1.0) as u32)?;
     options.SetDestinationHeight((size.Height * scale).round().max(1.0) as u32)?;
     let stream = InMemoryRandomAccessStream::new()?;
-    page.RenderWithOptionsToStreamAsync(&stream, &options)?
-        .join()?;
+    page.RenderWithOptionsToStreamAsync(&stream, &options)
+        .context("start page renderer")?
+        .join()
+        .context("render page")?;
     let length = stream.Size()?;
     ensure!(
         length > 0 && length <= 16 * 1024 * 1024,
