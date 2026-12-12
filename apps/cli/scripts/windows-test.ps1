@@ -12,6 +12,7 @@ $env:CARBON_VERSION = $null
 $command = Join-Path $env:CARBON_INSTALL_DIR 'carbon.exe'
 $service = Join-Path $env:CARBON_INSTALL_DIR 'carbon-serve.exe'
 $receipt = Join-Path $env:CARBON_HOME 'serve-port'
+$replica = Join-Path $env:CARBON_HOME 'atoms-shared-state/replica'
 $installer = (Resolve-Path '../web/public/install.ps1').Path
 $package = (Resolve-Path 'target/windows-package').Path
 $version = (Select-String '^version = "([^"]+)"' Cargo.toml).Matches[0].Groups[1].Value
@@ -95,7 +96,8 @@ try {
 try {
     & $command service start
     if ($LASTEXITCODE) { throw 'Could not start the standalone server.' }
-    for ($i = 0; $i -lt 100 -and !(Test-Path $receipt); $i++) { Start-Sleep -Milliseconds 100 }
+    for ($i = 0; $i -lt 100 -and !(Test-Path $replica); $i++) { Start-Sleep -Milliseconds 100 }
+    $identity = [Guid]::Parse([IO.File]::ReadAllText($replica))
     $before = [IO.File]::ReadAllLines($receipt)[2]
     & $installer
     if (!($before -as [int]) -or $before -ne [IO.File]::ReadAllLines($receipt)[2]) {
@@ -123,6 +125,7 @@ try {
     } finally { $key.Dispose() }
     & $command server status
     if ($LASTEXITCODE) { throw 'First-time setup did not start the server.' }
+    if ([Guid]::Parse([IO.File]::ReadAllText($replica)) -ne $identity) { throw 'Atoms lost its shared folder identity.' }
     if ([IO.Directory]::GetDirectories($env:CARBON_INSTALL_DIR, '.carbon-install-*').Length) {
         throw 'An old install image was left behind.'
     }
