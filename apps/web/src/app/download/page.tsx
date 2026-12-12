@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 
-import { Closing } from "@/components/home/Closing";
 import { MarketingFooter } from "@/components/home/MarketingFooter";
 import { MarketingNav } from "@/components/home/MarketingNav";
 import { macosDownload } from "@/lib/download";
@@ -24,15 +23,17 @@ export default async function Download() {
       <MarketingNav />
       <header className="px-5 pb-[120px] sm:px-8">
         <div className="mx-auto w-full max-w-[960px]">
-          <div data-page-part="intro" className="lg:ml-[102px] lg:max-w-[756px]">
+          <div data-page-part="intro">
             <h1 className="pt-16 font-sans text-[28px] leading-[32px] font-normal tracking-[-0.03em] text-balance sm:pt-[101px] sm:text-[36px] sm:leading-[40px]">
               Download Carbon.
             </h1>
+            <p className="mt-3 text-[16px] leading-6 text-white/60 light:text-black/55">
+              Free and open source. Pick your platform.
+            </p>
             <PlatformDownloads macos={url} linux={linux} />
           </div>
         </div>
       </header>
-      <Closing />
       <MarketingFooter />
     </div>
   );
