@@ -244,17 +244,7 @@ pub(super) async fn configuration(item: &SessionIndexItem) -> EffectiveConfigura
         mode: if acp {
             item.agent_mode.clone()
         } else {
-            let policy = item.harness.controls();
-            let mode = if policy.inherited_modes.contains(&item.permission_mode) {
-                item.permission_mode
-            } else {
-                policy
-                    .fallbacks
-                    .get(&item.permission_mode)
-                    .copied()
-                    .unwrap_or(item.permission_mode)
-            };
-            Some(mode.as_arg().into())
+            Some(item.harness.controls().effective(item.permission_mode).as_arg().into())
         },
         fast: item.fast,
     }

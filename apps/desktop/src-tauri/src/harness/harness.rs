@@ -1088,6 +1088,37 @@ pub struct HarnessControls {
     pub reasons: std::collections::HashMap<String, String>,
 }
 
+impl HarnessControls {
+    /// The mode a session recorded as `mode` actually runs in on this harness.
+    pub fn effective(&self, mode: crate::events::ApprovalPolicy) -> crate::events::ApprovalPolicy {
+        if self.inherited_modes.contains(&mode) {
+            return mode;
+        }
+        self.fallbacks.get(&mode).copied().unwrap_or(mode)
+    }
+
+    /// The modes this harness runs as themselves, narrowest first.
+    pub fn offered(&self) -> Vec<crate::events::ApprovalPolicy> {
+        crate::events::ApprovalPolicy::ALL.into_iter().filter(|m| self.effective(*m) == *m).collect()
+    }
+
+    /// An inherited `mode` this harness lacks, stepped down to the broadest one
+    /// it offers below it, so a fallback can never make a child freer than its
+    /// parent (grok runs `dontAsk` as yolo, pi everything but plan as no gate).
+    /// Where nothing sits that low it takes `Manual`, which asks a person before
+    /// every action — the floor the plan fallbacks already chose.
+    pub fn step_down(&self, mode: crate::events::ApprovalPolicy) -> Option<crate::events::ApprovalPolicy> {
+        use crate::events::ApprovalPolicy;
+        let offered = self.offered();
+        offered
+            .iter()
+            .copied()
+            .filter(|m| m.rank() <= mode.rank())
+            .max_by_key(|m| m.rank())
+            .or_else(|| offered.contains(&ApprovalPolicy::Manual).then_some(ApprovalPolicy::Manual))
+    }
+}
+
 impl Harness {
     /// The composer and discovery read one policy for controls and native modes.
     pub fn controls(self) -> &'static HarnessControls {

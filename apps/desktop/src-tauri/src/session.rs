@@ -666,6 +666,10 @@ pub async fn settle_dead_child(
 /// that session's own sends, stops and replies against each other.
 type Slot = Arc<Mutex<Option<Session>>>;
 
+/// Each session's agent pid as last seen, read when its slot is busy. See
+/// [`SessionManager::agent_pids`].
+static AGENT_PIDS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, u32>>> = std::sync::LazyLock::new(Default::default);
+
 /// **The map's lock is held only to find a slot, never across work.** A send
 /// can kill a child, spawn and handshake a new one and run git, which takes
 /// seconds — and under one lock for every session, a respawn in one froze Stop,
@@ -2432,6 +2436,25 @@ impl SessionManager {
         guard.as_ref()?.child.id()
     }
 
+    /// Every session's agent pid, without waiting on any slot. A free slot is
+    /// read and its answer recorded; a held one — a send or spawn under way,
+    /// which can run for seconds — answers the pid last recorded for it, which
+    /// `Session::init` writes at every spawn. Skipping a held slot instead let
+    /// a caller under that session read as a terminal and escape its ceiling.
+    pub async fn agent_pids(&self) -> Vec<(String, u32)> {
+        let slots: Vec<(String, Slot)> = self.sessions.lock().await.iter().map(|(id, slot)| (id.clone(), slot.clone())).collect();
+        let mut known = AGENT_PIDS.lock().unwrap();
+        for (id, slot) in slots {
+            if let Ok(guard) = slot.try_lock() {
+                match guard.as_ref().and_then(|session| session.child.id()) {
+                    Some(pid) => known.insert(id, pid),
+                    None => known.remove(&id),
+                };
+            }
+        }
+        known.iter().map(|(id, pid)| (id.clone(), *pid)).collect()
+    }
+
     /// Stops what a session has running and nothing else: the child with
     /// everything it started, and its browser tabs. Log and index entry stay,
     /// so an unsettle resumes as any idle session does. Settle and delete both
@@ -2933,6 +2956,9 @@ impl Session {
         }?;
         mcp.attach(session_id, harness, session.seq.clone(), app.clone());
         session.mcp = Some(mcp);
+        if let Some(pid) = session.child.id() {
+            AGENT_PIDS.lock().unwrap().insert(session_id.to_string(), pid);
+        }
         #[cfg(windows)]
         if let Some(tree) = session.process_tree.as_ref() {
             PROCESS_TREES.lock().unwrap().entry(session_id.to_string())

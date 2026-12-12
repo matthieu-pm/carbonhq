@@ -1607,10 +1607,11 @@ impl Spec {
 }
 
 /// The agent an automation runs, so an edit switching agents can pick a model for the new one.
-pub(crate) async fn agent_of(key: &str) -> Result<(String, Harness)> {
+/// An automation's id, agent and stance, for an edit to judge against.
+pub(crate) async fn agent_of(key: &str) -> Result<(String, Harness, ApprovalPolicy)> {
     let state = service()?.state.lock().await;
     let a = state.find(key)?;
-    Ok((a.id.clone(), a.spec.harness))
+    Ok((a.id.clone(), a.spec.harness, a.spec.stance))
 }
 
 /// Every automation on this server, with its last run, for `carbon automation ls`.

@@ -49,7 +49,7 @@ One line per draft, newest first: id, agent, model, then the first line of the p
 carbon draft start <draft-id>
 ```
 
-Starts the draft as a session and takes it off the draft list. Prints the new session's id and a line like `Started "…" in worktree calm-owl`. Run from inside a session, the new session is nested under the caller, and the [depth limit](/cli/sessions#how-deep-it-can-go) applies. If the start fails, the draft goes back on the list.
+Starts the draft as a session and takes it off the draft list. Prints the new session's id and a line like `Started "…" in worktree calm-owl`. Run from inside a session, the new session is nested under the caller, and the [depth limit](/cli/sessions#how-deep-it-can-go) applies. If the start fails, the draft goes back on the list. A session cannot start a draft saved in a broader [permission mode](/cli/orchestration#permission-modes) than its own; start that one yourself.
 
 ## Remove a draft
 

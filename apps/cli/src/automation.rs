@@ -41,6 +41,7 @@ pub struct NewAutomation {
     timezone: Option<String>,
     /// manual (ask every time), auto, plan or bypassPermissions. Defaults to manual.
     /// Nobody watches a scheduled run, so anything but manual runs unattended.
+    /// Never broader than the calling session's.
     #[arg(long)]
     permission_mode: Option<String>,
     /// Repo each run works in. Defaults to the calling session's project, or
@@ -68,7 +69,7 @@ pub struct EditAutomation {
     /// IANA timezone for the schedule, like Europe/Paris.
     #[arg(long)]
     timezone: Option<String>,
-    /// manual, auto, plan or bypassPermissions.
+    /// manual, auto, plan or bypassPermissions. Never broader than the calling session's.
     #[arg(long)]
     permission_mode: Option<String>,
     #[arg(long)]
