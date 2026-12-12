@@ -18,6 +18,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { focusComposer } from "@/lib/composerFocus";
 import { basename } from "@/lib/format";
 import { serverName, useServers } from "@/lib/servers";
 import { canStartOn, offlineReason, pickerNote } from "@/lib/wake";
@@ -103,9 +104,14 @@ export default function ProjectSelector({
               {headline ? (
                 <button
                   type="button"
-                  className="cursor-pointer rounded-sm underline decoration-dotted decoration-1 underline-offset-[0.2em] decoration-muted-foreground/50 transition-colors outline-none hover:text-muted-foreground aria-expanded:text-muted-foreground"
+                  title={value ? displayPath(value) : undefined}
+                  // A solid underline marks keyboard focus; a ring around a word mid-sentence read as a stray box.
+                  className="cursor-pointer underline decoration-dotted decoration-1 underline-offset-[0.2em] decoration-muted-foreground/50 transition-colors outline-none hover:text-muted-foreground focus-visible:decoration-solid focus-visible:decoration-foreground aria-expanded:text-muted-foreground"
                 >
-                  {value ? basename(displayPath(value)) : "Attach project"}
+                  {value && basename(displayPath(value))}
+                  {value && serverOfPath(value) !== LOCAL && (
+                    <span className="text-muted-foreground/50">-{serverName(serverOfPath(value))}</span>
+                  )}
                 </button>
               ) : (
                 <Button
@@ -139,7 +145,13 @@ export default function ProjectSelector({
           )}
         </Tooltip>
   
-        <DropdownMenuContent align="start" className="min-w-52">
+        <DropdownMenuContent
+          align="start"
+          className="min-w-52"
+          // From the headline, a pick is the step before typing, so the caret goes
+          // to the composer rather than back to the name (and its tooltip).
+          onCloseAutoFocus={headline ? (e) => { e.preventDefault(); focusComposer(); } : undefined}
+        >
           <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onSelect}>
             {[...groups].map(([server, list]) => (
               <div key={server} role="group" aria-label={grouped ? serverName(server) : undefined}>

@@ -22,7 +22,9 @@ export default function NewTaskHeading({
     <div className="mb-8 flex flex-col items-center gap-5 text-center">
       <CarbonIcon className="size-10 text-muted-foreground/70" />
       <h1 className="text-[calc(1.375rem*var(--ui-scale,1))] leading-tight font-normal tracking-[-0.01em] text-foreground">
-        {projectPath ? (
+        {/* Checked against the list, not just set: with no projects the selector
+            draws its toolbar button, which has no place inside a sentence. */}
+        {projectPath && projects.some((p) => p.path === projectPath) ? (
           <>
             What should we build in{" "}
             <ProjectSelector
