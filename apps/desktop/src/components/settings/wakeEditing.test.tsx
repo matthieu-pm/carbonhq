@@ -154,6 +154,29 @@ it("keeps Alpha's failed save for its pane while Beta's editor is open", async (
   expect(alerts()).toEqual([FAILED]);
 });
 
+// Switching machines unmounts the pane, field and all, so it must also close
+// the editor, or a save still out lands on a field that is gone.
+it("keeps a failure that lands after the reader switched machines", async () => {
+  await startAlphaSave();
+  await pick("Beta");
+  await act(async () => failSave("Alpha is not connected"));
+  await pick("Alpha");
+  expect(field()).toBeNull();
+  expect(alerts()).toEqual([FAILED]);
+});
+
+it("keeps what the reader types after switching away and back mid-save", async () => {
+  await startAlphaSave();
+  await pick("Beta");
+  await pick("Alpha");
+  expect(field()).toBeNull();
+  await act(async () => editOf("Alpha")!.click());
+  await act(async () => type(field()!, "printf typed"));
+  await act(async () => finishSave());
+  expect(field()?.value).toBe("printf typed");
+  expect(field()!.readOnly).toBe(false);
+});
+
 describe("focus after the editor closes", () => {
   it("goes back to Edit after Save", async () => {
     await startAlphaSave();

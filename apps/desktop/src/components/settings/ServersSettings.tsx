@@ -63,19 +63,22 @@ function statusOf(server: ServerInfo): { label: string; tone: Tone } {
   return { label: "Connected", tone: "ok" };
 }
 
-/// The machine the page opens on: the first that is failing, then the first
-/// with an update out, else This Mac. Something wrong is why most people come.
-function firstPick(servers: ServerInfo[]): string {
+/// The machine the page opens on: This Mac if its own server is down, then the
+/// first remote failing, then the first with an update out, else This Mac.
+/// Something wrong is why most people come.
+function firstPick(servers: ServerInfo[], local: ServerInfo | null): string {
+  if (local?.status === "disconnected") return LOCAL;
   const failing = servers.find((s) => s.on && s.status === "disconnected" && (s.error || s.fix));
   const behind = servers.find((s) => s.on && s.status === "connected" && s.latest);
   return failing?.id ?? behind?.id ?? LOCAL;
 }
 
-/// A raised surface's edge as a shadow ring rather than a border: lift in
-/// light, one white ring in dark where layered depth is invisible. The lines
-/// dividing the list from the pane stay borders, since they divide.
+/// A raised surface's edge as a ring rather than a border, in the hairline
+/// tokens that flip with mode, with the card shadow under it in light alone:
+/// dark's is `none`, which would void the ring sharing its shadow list. The
+/// lines dividing the list from the pane stay borders, since they divide.
 const SURFACE =
-  "bg-card shadow-[0_0_0_1px_oklch(0_0_0/0.06),0_1px_2px_-1px_oklch(0_0_0/0.06),0_2px_4px_0_oklch(0_0_0/0.04)] dark:shadow-[0_0_0_1px_oklch(1_0_0/0.08)]";
+  "bg-card ring-1 ring-(--hairline) shadow-(--shadow-card) dark:shadow-none dark:ring-(--hairline-strong)";
 
 /// What turns up in place — a failure, the remote access strip — fades in 4px
 /// from above; exits are instant. Reduced motion keeps the fade alone.
@@ -122,18 +125,18 @@ export default function ServersSettings() {
   const servers = useServers();
   const local = useLocalServer();
   const [adding, setAdding] = useState(false);
-  // `null` until the reader picks or the list first arrives, so the page can
-  // open on whichever machine needs them once it knows.
-  const [picked, setPicked] = useState<string | null>(null);
+  // Chosen on the first render where the list is already known, so the first
+  // paint is the right pane; `null` only while the list has yet to arrive.
+  const [picked, setPicked] = useState<string | null>(() => (servers.length ? firstPick(servers, local) : null));
   useEffect(() => {
-    if (picked === null && servers.length) setPicked(firstPick(servers));
-  }, [picked, servers]);
+    if (picked === null && servers.length) setPicked(firstPick(servers, local));
+  }, [picked, servers, local]);
   // A removed machine falls back to This Mac rather than an empty pane.
   const current = servers.find((s) => s.id === picked) ?? null;
   const pickedId = current?.id ?? LOCAL;
   // Only narrow does anything with this: the pane takes the list's place.
   const [drilled, setDrilled] = useState(false);
-  const [focusTo, setFocusTo] = useState<"pane" | "list" | null>(null);
+  const [focusTo, setFocusTo] = useState<"pane" | "list" | "heading" | "remove" | null>(null);
   const split = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
 
@@ -185,17 +188,23 @@ export default function ServersSettings() {
 
   // Drilling in hides the list under 520px, taking focus with it, so focus
   // follows to the pane's heading — and back to the machine's row on Back.
-  // Wide, the list stays put and so does focus.
+  // Wide, the list stays put and so does focus. A closed rename field or
+  // Remove question hands focus back to the control it replaced.
   useEffect(() => {
     if (!focusTo) return;
     setFocusTo(null);
-    if (focusTo === "pane" && nav.current?.checkVisibility?.() === false) {
-      split.current?.querySelector<HTMLElement>("[data-pane-heading]")?.focus();
-    }
-    if (focusTo === "list") split.current?.querySelector<HTMLElement>(`[data-pick=${JSON.stringify(pickedId)}]`)?.focus();
+    const find = (selector: string) => split.current?.querySelector<HTMLElement>(selector);
+    if (focusTo === "pane" && nav.current?.checkVisibility?.() === false) find("[data-pane-heading]")?.focus();
+    if (focusTo === "heading") find("[data-pane-heading]")?.focus();
+    if (focusTo === "remove") find("[data-remove]")?.focus();
+    if (focusTo === "list") find(`[data-pick=${JSON.stringify(pickedId)}]`)?.focus();
   }, [focusTo, pickedId]);
 
   const pick = (id: string) => {
+    // Leaving a machine dismisses its wake editor, whose field unmounts with
+    // the pane: kept open, a save still out would throw into a field that is
+    // gone, or close a fresh one the reader is typing in (#424).
+    if (editing.current && editing.current.id !== id) setWakeEditing(null);
     setPicked(id);
     setRenaming(null);
     setRemoving(null);
@@ -311,6 +320,7 @@ export default function ServersSettings() {
                 onRename={() => setRenaming(current.id)}
                 onRenamed={(name) => {
                   setRenaming(null);
+                  setFocusTo("heading");
                   if (name !== null) void invoke("rename_server", { id: current.id, name }, LOCAL).catch(console.error);
                 }}
                 onTrust={(fix) => setTrusting({ server: current, fix })}
@@ -340,7 +350,10 @@ export default function ServersSettings() {
                 onCheckUpdate={() => checkUpdate(current.id)}
                 removing={removing === current.id}
                 onRemove={() => setRemoving(current.id)}
-                onKeep={() => setRemoving(null)}
+                onKeep={() => {
+                  setRemoving(null);
+                  setFocusTo("remove");
+                }}
                 onRemoved={() => {
                   setRemoving(null);
                   setPicked(LOCAL);
@@ -464,7 +477,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/// A label over a value, the way the pane lists facts.
+/// A label beside its value, the way the pane lists facts.
 function Fact({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex min-h-8 items-center gap-3">
@@ -522,6 +535,7 @@ function ServerPane({
   const wakeFailure = wakeFailureOf(server);
   const address = server.ssh ?? server.url;
   const retry = () => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error);
+  const renameHint = useId();
 
   return (
     <>
@@ -541,18 +555,22 @@ function ServerPane({
         <PaneHeader
           title={
             // The name is the rename control: a heading the reader can click,
-            // with the focus Back and a drill-in hand it.
-            <h3 className="flex min-w-0">
-              <button
-                type="button"
-                data-pane-heading
-                aria-label={`Rename ${server.name}`}
-                onClick={onRename}
-                className={cn(HEADING, "cursor-text rounded-sm text-left decoration-border underline-offset-4 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50")}
-              >
-                {server.name}
-              </button>
-            </h3>
+            // and where drill-in and a closed rename field put focus.
+            <>
+              <h3 className="flex min-w-0">
+                <button
+                  type="button"
+                  data-pane-heading
+                  // The name stays the heading's name; renaming is its description.
+                  aria-describedby={renameHint}
+                  onClick={onRename}
+                  className={cn(HEADING, "cursor-text rounded-sm text-left decoration-border underline-offset-4 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50")}
+                >
+                  {server.name}
+                </button>
+              </h3>
+              <span id={renameHint} className="sr-only">Rename</span>
+            </>
           }
           subtitle={
             <span className={cn(status.tone === "bad" ? "text-destructive" : status.tone === "ok" && "text-foreground")}>
@@ -647,7 +665,10 @@ function ServerPane({
         >
           <span className="truncate text-muted-foreground">{server.release ? `Runs v${server.release}` : "Not known yet"}</span>
         </Fact>
-        {server.status === "connected" && <UpdateLine server={server} state={update} onChange={onUpdate} onCheck={onCheckUpdate} />}
+        {/* Off-line, it stays only to show a check's or an update's answer. */}
+        {(server.status === "connected" || update.checking || update.said) && (
+          <UpdateLine server={server} state={update} onChange={onUpdate} onCheck={onCheckUpdate} />
+        )}
       </Section>
 
       <div className="flex items-center gap-2 border-t border-border/60 pt-4">
@@ -657,7 +678,7 @@ function ServerPane({
           // more than forgetting an address is worth.
           <CancelOrConfirm verb="Remove" autoFocus onCancel={onKeep} onConfirm={onRemoved} />
         ) : (
-          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove}>
+          <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove} data-remove>
             Remove server
           </Button>
         )}
@@ -694,7 +715,8 @@ function UpdateLine({
   // One strip, the buttons' height, whatever it says: a check, its answer and
   // the offer it finds all land in the same place, so the pane never moves.
   // A sentence of the reader's own action outranks the standing label.
-  const offering = server.restarting || !!server.latest;
+  const connected = server.status === "connected";
+  const offering = connected && (server.restarting || !!server.latest);
   const label = (fallback: ReactNode) => <span className="min-w-0 flex-1">{state.said ?? fallback}</span>;
   let line: ReactNode;
   if (state.checking) {
@@ -704,7 +726,7 @@ function UpdateLine({
         {label("Checking for updates…")}
       </>
     );
-  } else if (server.restarting) {
+  } else if (connected && server.restarting) {
     line = (
       <>
         {label("Updated. Restarts once its agents finish.")}
@@ -728,7 +750,7 @@ function UpdateLine({
         )}
       </>
     );
-  } else if (server.latest) {
+  } else if (connected && server.latest) {
     line = (
       <>
         {label(state.busy ? "Updating…" : `v${server.latest} is out.`)}
@@ -753,6 +775,9 @@ function UpdateLine({
         </Button>
       </>
     );
+  } else if (!connected) {
+    // Only an answer keeps the strip here off-line, and nothing can be asked.
+    line = label("");
   } else {
     line = (
       <>
