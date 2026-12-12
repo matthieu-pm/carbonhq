@@ -284,6 +284,9 @@ pub(crate) fn descendants(root: u32) -> HashSet<u32> {
     windows::descendants(root)
 }
 
+#[cfg(all(test, windows))]
+pub(crate) use windows::running as process_running;
+
 #[cfg(windows)]
 mod windows {
     use super::*;
@@ -388,7 +391,7 @@ mod windows {
     }
 
     #[cfg(test)]
-    pub(super) fn running(pid: u32) -> bool {
+    pub(crate) fn running(pid: u32) -> bool {
         let Ok(process) = owned(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) })
         else {
             return false;

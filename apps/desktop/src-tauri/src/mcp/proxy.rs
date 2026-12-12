@@ -996,9 +996,19 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::tests::{initialize, post, stdio};
-    #[cfg(unix)]
-    use crate::mcp::tests::state;
+    use crate::mcp::tests::{initialize, post, state, stdio};
+
+    async fn assert_upstream_stopped(pid: u32) {
+        #[cfg(unix)]
+        let running = || unsafe { libc::kill(pid as i32, 0) == 0 };
+        #[cfg(windows)]
+        let running = || crate::local_servers::process_running(pid);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while running() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }).await.expect("the upstream process must leave with its chat");
+    }
 
     fn runtime() -> &'static tokio::runtime::Runtime {
         static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
@@ -1092,7 +1102,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn dropping_a_chat_stops_its_upstream_during_a_pending_call() {
         runtime().block_on(async {
             let proxy = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
@@ -1100,7 +1109,7 @@ mod tests {
                 .unwrap();
             let url = proxy.servers["fixture"].clone();
             post(&url, initialize()).await;
-            let pid = state(&url, None).await["pid"].as_i64().unwrap() as i32;
+            let pid = state(&url, None).await["pid"].as_u64().unwrap() as u32;
             let entry = proxy.routes.lock().unwrap()[&proxy.keys[0]].clone();
             let mut events = entry.peer().await.unwrap().events.subscribe();
             drop(entry);
@@ -1123,18 +1132,11 @@ mod tests {
                 .expect("closing the chat must fail its pending request immediately")
                 .unwrap();
             assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-            for _ in 0..40 {
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            assert_ne!(unsafe { libc::kill(pid, 0) }, 0);
+            assert_upstream_stopped(pid).await;
         });
     }
 
     #[test]
-    #[cfg(unix)]
     fn chats_keep_separate_processes_and_reuse_them_between_calls() {
         runtime().block_on(async {
             let first = SessionProxy::from_definitions(vec![stdio()], std::env::temp_dir().to_str().unwrap())
@@ -1160,7 +1162,7 @@ mod tests {
             let reread = state(a, None).await;
             assert_eq!(reread, written);
             let url = a.clone();
-            let pid = written["pid"].as_i64().unwrap() as i32;
+            let pid = written["pid"].as_u64().unwrap() as u32;
             drop(first);
             assert_eq!(
                 crate::http()
@@ -1172,17 +1174,7 @@ mod tests {
                     .status(),
                 StatusCode::NOT_FOUND
             );
-            for _ in 0..40 {
-                if unsafe { libc::kill(pid, 0) } != 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            assert_ne!(
-                unsafe { libc::kill(pid, 0) },
-                0,
-                "the upstream process must leave with its chat"
-            );
+            assert_upstream_stopped(pid).await;
             assert_eq!(state(b, None).await, other);
         });
     }

@@ -22,6 +22,8 @@ on:
       - "apps/desktop/src-tauri/src/binpath.rs"
       - "apps/desktop/src-tauri/src/github.rs"
       - "apps/desktop/src-tauri/src/local_servers.rs"
+      - "apps/desktop/src-tauri/src/mcp/**"
+      - "apps/desktop/src-tauri/src/mcp_servers.rs"
       - "apps/desktop/src-tauri/src/session.rs"
   pull_request:
     paths:
@@ -61,6 +63,8 @@ jobs:
         run: |
           $env:CARBON_HOME = Join-Path $env:RUNNER_TEMP 'Carbon core tests'
           $env:TS_RS_EXPORT_DIR = Join-Path $env:RUNNER_TEMP 'Carbon test types'
+          python.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'MCP fixtures require Python on PATH' }
           cargo test --locked --no-default-features --features serve --lib --message-format short -- `
             atoms::shared::tests:: atoms::windows_fs::tests:: store::windows_files:: `
             atoms::check_windows::tests:: atoms::tests::a_check_keeps atoms::tests::a_failing_check `
@@ -77,4 +81,4 @@ jobs:
             files::tests::splits_the_directory files::tests::flags_what_git_ignores `
             canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests:: `
             session::tests::windows_cleanup session::tests::a_busy_session_holds_up_only_itself `
-            github::tests::background_gh_reads_output_without_an_account
+            mcp:: mcp_servers::tests:: github::tests::background_gh_reads_output_without_an_account
