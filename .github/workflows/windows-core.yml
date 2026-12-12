@@ -12,6 +12,7 @@ on:
       - "apps/desktop/src-tauri/src/accounts.rs"
       - "apps/desktop/src-tauri/src/apps.rs"
       - "apps/desktop/src-tauri/src/agent_updates.rs"
+      - "apps/desktop/src-tauri/src/binpath.rs"
       - "apps/desktop/src-tauri/src/local_servers.rs"
   pull_request:
     paths:
@@ -46,7 +47,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
           cache-on-failure: true
-      - name: Test Atoms sync, private files, processes and agent sign-in
+      - name: Test Atoms sync, private files, processes and local agents
         working-directory: apps/desktop/src-tauri
         run: |
           $env:CARBON_HOME = Join-Path $env:RUNNER_TEMP 'Carbon core tests'
@@ -55,4 +56,4 @@ jobs:
             atoms::shared::tests:: atoms::windows_fs::tests:: store::windows_files:: `
             store::tests::private_file_replacement store::tests::file_lock_excludes `
             store::tests::junction_checks store::tests::windows_worktree `
-            canvas_media::tests:: local_servers::tests:: apps::tests::powershell_
+            canvas_media::tests:: local_servers::tests:: apps::tests::powershell_ binpath::tests::

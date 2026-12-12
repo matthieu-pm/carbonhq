@@ -984,6 +984,10 @@ IF EXIST "{prefix}\node.exe" (
     #[tokio::test]
     async fn an_npm_shim_round_trips_native_arguments_in_a_unicode_path() {
         if resolve("node").await.is_none() {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "Windows CI must find Node.js to test npm agent arguments"
+            );
             eprintln!("node not installed; skipping npm runtime check");
             return;
         }
