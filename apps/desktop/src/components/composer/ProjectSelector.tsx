@@ -25,6 +25,12 @@ import { canStartOn, offlineReason, pickerNote } from "@/lib/wake";
 import { displayPath, LOCAL, serverOfPath, type ServerId } from "@/lib/transport";
 import type { Project } from "@/types/events";
 
+// The headline's project name: dotted at rest, solid while hovered, open or
+// focused, since a ring around a word mid-sentence read as a stray box. 1.2px,
+// since 1px dots at this size blur into a line.
+const HEADLINE_TRIGGER =
+  "cursor-pointer underline decoration-dotted decoration-[1.2px] underline-offset-[0.22em] decoration-muted-foreground/60 transition-colors outline-none hover:text-muted-foreground hover:decoration-solid focus-visible:decoration-solid focus-visible:decoration-foreground aria-expanded:text-muted-foreground aria-expanded:decoration-solid";
+
 export default function ProjectSelector({
   projects,
   value,
@@ -105,8 +111,7 @@ export default function ProjectSelector({
                 <button
                   type="button"
                   title={value ? displayPath(value) : undefined}
-                  // A solid underline marks keyboard focus; a ring around a word mid-sentence read as a stray box.
-                  className="cursor-pointer underline decoration-dotted decoration-1 underline-offset-[0.2em] decoration-muted-foreground/50 transition-colors outline-none hover:text-muted-foreground focus-visible:decoration-solid focus-visible:decoration-foreground aria-expanded:text-muted-foreground"
+                  className={HEADLINE_TRIGGER}
                 >
                   {value && basename(displayPath(value))}
                   {value && serverOfPath(value) !== LOCAL && (
