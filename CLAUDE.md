@@ -359,7 +359,7 @@ Detail per subsystem lives in [apps/desktop/docs/](apps/desktop/docs/). **Read t
 - [file-opening.md](apps/desktop/docs/file-opening.md) — Open-in button, app detection, file links in the transcript.
 - [transcription.md](apps/desktop/docs/transcription.md) — Local dictation: engine, models, capture, streaming decode, mute, UI.
 - [handoff.md](apps/desktop/docs/handoff.md) — Handoff row above the composer: built-ins, custom buttons, `work_status`.
-- [worktrees.md](apps/desktop/docs/worktrees.md) — Removing worktrees, unlocking, relocating sessions, settle kills the tree.
+- [worktrees.md](apps/desktop/docs/worktrees.md) — Removing worktrees, unlocking, relocating sessions, settle kills the tree; `carbon.json` setup and cleanup.
 - [orchestration.md](apps/desktop/docs/orchestration.md) — `carbon` CLI: socket, protocol versions, install/update, creating and relaying sessions, skills.
 - [sidebar-and-crew.md](apps/desktop/docs/sidebar-and-crew.md) — Sidebar stages and nesting; the crew column beside a fan-out.
 - [browser.md](apps/desktop/docs/browser.md) — CEF browser: download, profiles, tabs, discard, `carbon browser`, recording.

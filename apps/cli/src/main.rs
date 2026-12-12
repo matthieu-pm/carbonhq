@@ -180,6 +180,29 @@ enum SessionCommand {
     SetAside(SessionArg),
     /// Take a session out of set-aside.
     UnsetAside(SessionArg),
+    /// The worktree setup from the repo's carbon.json: its state, a wait on
+    /// it, or a rerun. Run `--wait` before installing dependencies or testing.
+    Setup(SetupArgs),
+}
+
+#[derive(Args)]
+struct SetupArgs {
+    /// The session, as printed by `carbon session ls`. Defaults to the
+    /// session running this command.
+    session_id: Option<String>,
+    /// Wait while setup is running, up to `--timeout` seconds. Run it again
+    /// if it is still running then.
+    #[arg(long)]
+    wait: bool,
+    /// Seconds `--wait` waits, at most 600.
+    #[arg(long, default_value_t = 110, requires = "wait")]
+    timeout: u64,
+    /// Copy the files and run setup again in the session's worktree.
+    #[arg(long, conflicts_with = "wait")]
+    rerun: bool,
+    /// One JSON object, for reading with a program.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -581,6 +604,7 @@ fn session(command: SessionCommand) -> Result<(), String> {
         SessionCommand::Send(args) => return send_message(args),
         SessionCommand::Delivery(args) => return delivery_status(args, false),
         SessionCommand::CancelDelivery(args) => return delivery_status(args, true),
+        SessionCommand::Setup(args) => return worktree_setup(args),
         SessionCommand::Rename(args) => (
             Request::RenameSession(RenameSession {
                 session_id: args.session_id,
@@ -637,6 +661,46 @@ fn session(command: SessionCommand) -> Result<(), String> {
         Response::Error { message } => Err(message),
         other => Err(unexpected(other)),
     }
+}
+
+/// `carbon session setup`: prints the state, and for a failed setup the end of
+/// its log, so an agent knows whether it can install and test.
+fn worktree_setup(args: SetupArgs) -> Result<(), String> {
+    use carbon_proto::{SetupAction, WorktreeSetupRequest};
+    let session_id = args
+        .session_id
+        .or_else(parent_session_id)
+        .ok_or("no session named, and none is running this command: name the session, as printed by `carbon session ls`")?;
+    let action = match (args.wait, args.rerun) {
+        (true, _) => SetupAction::Wait { timeout_secs: args.timeout.min(600) },
+        (_, true) => SetupAction::Rerun,
+        _ => SetupAction::Status,
+    };
+    let data = match send(Request::WorktreeSetup(WorktreeSetupRequest { session_id, action }))? {
+        Response::WorktreeSetup { data } => data,
+        Response::Error { message } => return Err(message),
+        other => return Err(unexpected(other)),
+    };
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    let state = data["state"].as_str().unwrap_or("none");
+    println!("{state}");
+    let log = data["logPath"].as_str().unwrap_or_default();
+    match state {
+        "none" => eprintln!("This session's repo has no worktree setup in carbon.json."),
+        "running" if args.rerun => eprintln!("Setup started again. Its log is {log}."),
+        "running" => eprintln!("Setup is still running. Wait with `carbon session setup --wait`; its log is {log}."),
+        "done" => eprintln!("Setup finished. Its log is {log}."),
+        _ => {
+            eprintln!("Setup failed. The end of its log, {log}:");
+            for line in data["tail"].as_array().into_iter().flatten().filter_map(|l| l.as_str()) {
+                eprintln!("  {line}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn new(args: New) -> Result<(), String> {

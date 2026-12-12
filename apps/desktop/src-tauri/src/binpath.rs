@@ -930,6 +930,27 @@ fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
+/// The reader's shell. launchd hands its jobs no `SHELL`, so the Mac's
+/// background server asks the user database instead.
+#[cfg(unix)]
+pub(crate) fn login_shell() -> String {
+    if let Some(shell) = std::env::var("SHELL").ok().filter(|s| !s.is_empty()) {
+        return shell;
+    }
+    // SAFETY: getpwuid's record is read at once, before any other call could reuse it.
+    let from_passwd = unsafe {
+        let entry = libc::getpwuid(libc::getuid());
+        (!entry.is_null() && !(*entry).pw_shell.is_null())
+            .then(|| std::ffi::CStr::from_ptr((*entry).pw_shell).to_string_lossy().into_owned())
+    };
+    from_passwd.filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
+}
+
+#[cfg(windows)]
+pub(crate) fn login_shell() -> String {
+    crate::local_servers::windows_shell().to_string_lossy().into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

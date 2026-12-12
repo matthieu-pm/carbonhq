@@ -152,6 +152,7 @@ pub async fn init(
     command
         .current_dir(cwd)
         .env("CARBON_SESSION_ID", session_id)
+        .envs(crate::worktree_setup::child_env(session_id).await)
         // **Trust is a per-child decision and this is it.** grok gates the
         // repo's own `CLAUDE.md`/`AGENTS.md`, its project hooks, project skills
         // and project MCP servers behind `~/.grok/trusted_folders.toml` — and

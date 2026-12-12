@@ -387,7 +387,7 @@ export type MessageItem =
 
 /// Rows that are neither a tool nor its by-product. `permission_denied` is left
 /// out: it names the refused tool call, which this view never shows.
-const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted"]);
+const MESSAGE_EVENTS = new Set(["user_message", "error", "notice", "rate_limited", "context_compacted", "worktree_setup"]);
 
 /// Carbon's MCP proxy asking for a sign-in or saying it could not connect,
 /// worded as `report` in proxy.rs writes them, so keep the two in step. Sent
@@ -601,6 +601,7 @@ const RENDERS = new Set([
   "rate_limited",
   "permission_denied",
   "notice",
+  "worktree_setup",
 ]);
 
 /// Whether an item draws a row. A group always does — it is built from tool
@@ -1174,6 +1175,17 @@ function build(
         }
       }
       continue;
+    }
+    // A setup run files a row when it starts and again when it ends. One row
+    // per run, at its start, in its newest state.
+    if (event.payload.type === "worktree_setup") {
+      const key = `setup:${event.payload.runId}`;
+      const position = positions.get(key);
+      if (position !== undefined) {
+        events[position] = { ...events[position], payload: event.payload };
+        continue;
+      }
+      positions.set(key, events.length);
     }
     if (event.payload.type === "tool_call_started") positions.set(event.payload.callId, events.length);
     events.push(event);

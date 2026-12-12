@@ -122,6 +122,7 @@ pub mod wake;
 #[cfg(feature = "desktop")]
 pub mod servers;
 pub mod session;
+pub mod worktree_setup;
 pub mod share;
 pub mod tunnel;
 #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -661,6 +662,13 @@ async fn remove_session_worktree(
     Ok(manager().remove_worktree(session_id).await?)
 }
 
+/// Copies the files and runs setup again in a session's worktree, from its
+/// setup row's Run again.
+#[cfg_attr(feature = "desktop", tauri::command)]
+async fn rerun_worktree_setup(session_id: &str) -> Result<(), Fail> {
+    Ok(worktree_setup::rerun(session_id).await?)
+}
+
 /// The reader's rename: written, locked against later generated titles, and
 /// announced on `session_title` like any other title so every row follows.
 #[cfg_attr(feature = "desktop", tauri::command)]
@@ -706,6 +714,11 @@ async fn set_session_flags(
             if let Err(e) = manager().settle(id).await {
                 eprintln!("could not stop settled session {id}: {e}");
             }
+        }
+    }
+    if archived == Some(false) {
+        for id in &settling {
+            crate::worktree_setup::reopen(id).await;
         }
     }
     Ok(updated)

@@ -401,7 +401,20 @@ reason: string | null, } | { "type": "context_compacted",
 /**
  * `manual` or `auto`.
  */
-trigger: string | null, preTokens: number | null, postTokens: number | null, durationMs: number | null, } | { "type": "error", source: ErrorSource, message: string, fatal: boolean, } | { "type": "turn_replayed", promptEventId: string, replacementEventId: string, } | { "type": "replay_unsafe", reason: string, } | { "type": "unrecognized" };
+trigger: string | null, preTokens: number | null, postTokens: number | null, durationMs: number | null, } | { "type": "error", source: ErrorSource, message: string, fatal: boolean, } | { "type": "worktree_setup", runId: string, step: SetupStep, state: SetupState, command: string | null, 
+/**
+ * What was copied over from the main checkout.
+ */
+copied: Array<string>, 
+/**
+ * The output's last lines, on a finished run.
+ */
+tail: Array<string>, logPath: string | null, exitCode: number | null, 
+/**
+ * Why it failed where an exit code does not say: a `carbon.json` that
+ * does not parse, a deadline, a tree that never appeared.
+ */
+error: string | null, } | { "type": "turn_replayed", promptEventId: string, replacementEventId: string, } | { "type": "replay_unsafe", reason: string, } | { "type": "unrecognized" };
 
 /**
  * One of an agent's own permission modes.
@@ -783,7 +796,7 @@ export type ErrorSource = "harness" | "parser" | "process";
  */
 export type ExternalApp = { 
 /**
- * The bundle's absolute path, and the app's address everywhere else here.
+ * The bundle or executable's absolute path, used to open this exact installation.
  *
  * Deliberately not a bundle identifier. `open -b` hands the id to Launch
  * Services, which picks whichever copy it has indexed — so a second
@@ -2388,6 +2401,14 @@ export type Settings = { model: string | null,
  */
 approvalPolicy: PermissionMode | null, sandbox: string | null, writableRoots: Array<string>, networkAccess: boolean | null, fastMode: string | null, };
 
+export type SetupState = "running" | "done" | "failed";
+
+/**
+ * Which of a worktree's two commands a [`AgentEventPayload::WorktreeSetup`]
+ * row is about.
+ */
+export type SetupStep = "setup" | "cleanup";
+
 export type SkillDocument = { name: string, description: string, body: string, };
 
 export type SkillEntry = { 
@@ -2518,7 +2539,7 @@ export type SubscriptionWindow = { label: string, remainingPercent: number, rese
  */
 export type Survey = { 
 /**
- * `uname -s`. Only Linux runs a server.
+ * `uname -s` on Unix, `Windows_NT` on a native Windows host.
  */
 os: string, tools: Array<Tool>, 
 /**

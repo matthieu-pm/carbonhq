@@ -127,6 +127,24 @@ carbon session unset-aside <id>
 
 These are the same as the sidebar's buttons. Settling a session also settles the hidden sessions it started.
 
+## Worktree setup
+
+```bash
+carbon session setup
+carbon session setup --wait
+carbon session setup --rerun <id>
+```
+
+When the repository has a `carbon.json` with a worktree setup (see [Worktrees](/using-carbon/worktrees#set-up-every-new-worktree)), these read and drive it. The session defaults to the one running the command.
+
+| Command | What it does |
+|---|---|
+| `setup [<id>]` | Prints `none`, `running`, `done` or `failed`. A failed setup also prints the end of its log. |
+| `setup --wait` | Waits while setup runs, up to `--timeout` seconds (110 by default, at most 600), then prints the state. Still `running` means run it again. |
+| `setup --rerun [<id>]` | Copies the files and runs setup again in the session's worktree. |
+
+`--json` prints the state, the log's path and its last lines as one object. These need a Carbon server from this release or later.
+
 ## Sessions on another machine
 
 Pass `--machine <name>` to start a session on another connected machine. Commands naming an existing session id find its machine automatically. New sessions use the other machine's checkout; see [Work on another machine](/cli/servers#work-on-another-machine).

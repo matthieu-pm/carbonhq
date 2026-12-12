@@ -276,6 +276,7 @@ fn session_named(request: &Request) -> Option<&str> {
         Request::RenameSession(r) => Some(&r.session_id),
         Request::StopSession(r) => Some(&r.session_id),
         Request::SettleSession(r) => Some(&r.session_id),
+        Request::WorktreeSetup(r) => Some(&r.session_id),
         Request::SetAside(r) => Some(&r.session_id),
         Request::Share(r) => Some(&r.session_id),
         Request::Browser(r) => Some(&r.session_id),
@@ -879,6 +880,7 @@ async fn dispatch_inner(request: Request, receipt: Option<&carbon_proto::Operati
             answer_session(&stop.session_id).await
         }
         Request::SettleSession(settle) => settle_session(settle, app).await,
+        Request::WorktreeSetup(setup) => worktree_setup(setup).await,
         #[cfg(any(feature = "serve", feature = "desktop"))]
         Request::SetRemoteAccess(set) => {
             let now = crate::remote_access::set_remote_access(app.clone(), set.on)
@@ -1236,6 +1238,23 @@ async fn list_shares(list: ListSessions) -> Result<Response> {
 
 /// Settles or unsettles through the sidebar's own command, which also stops
 /// a settled session's processes and carries its hidden children along.
+async fn worktree_setup(setup: carbon_proto::WorktreeSetupRequest) -> Result<Response> {
+    use carbon_proto::SetupAction;
+    let id = setup.session_id.as_str();
+    store::get_session_index_item(id).await?.with_context(|| format!("no session {id}"))?;
+    let data = match setup.action {
+        SetupAction::Status => crate::worktree_setup::report(id).await?,
+        SetupAction::Wait { timeout_secs } => {
+            crate::worktree_setup::wait(id, std::time::Duration::from_secs(timeout_secs)).await?
+        }
+        SetupAction::Rerun => {
+            crate::worktree_setup::rerun(id).await?;
+            crate::worktree_setup::report(id).await?
+        }
+    };
+    Ok(Response::WorktreeSetup { data })
+}
+
 async fn settle_session(settle: carbon_proto::SettleSession, app: &Sink) -> Result<Response> {
     let id = settle.session_id.as_str();
     let item = store::get_session_index_item(id)

@@ -1634,3 +1634,36 @@ describe("messageView", () => {
     expect(segmentWork(turns[0])[0].toolCalls).toBe(2);
   });
 });
+
+describe("worktree setup rows", () => {
+  function setup(seq: number, runId: string, state: "running" | "done" | "failed"): AgentEvent {
+    return event(seq, {
+      type: "worktree_setup",
+      runId,
+      step: "setup",
+      state,
+      command: "pnpm install",
+      copied: [],
+      tail: state === "running" ? [] : ["installed"],
+      logPath: "/tmp/setup.log",
+      exitCode: state === "running" ? null : 0,
+      error: null,
+    });
+  }
+
+  it("draws one row per run, where it started, in its newest state", () => {
+    const { events } = buildTranscript([
+      prompt(1, "go", false),
+      setup(2, "a", "running"),
+      text(3, "working"),
+      setup(4, "a", "done"),
+      setup(5, "b", "running"),
+    ]);
+    const rows = events.filter((e) => e.payload.type === "worktree_setup");
+    expect(rows.map((e) => [e.seq, e.payload.type === "worktree_setup" && e.payload.state])).toEqual([
+      [2, "done"],
+      [5, "running"],
+    ]);
+    expect(rendersRow(rows[0])).toBe(true);
+  });
+});

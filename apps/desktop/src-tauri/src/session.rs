@@ -752,6 +752,29 @@ impl SessionManager {
         self.sessions.lock().await.get(id).cloned()
     }
 
+    /// Files an event Carbon makes about a session outside any turn, such as
+    /// a worktree setup row. Numbered off the live child's counter, or off the
+    /// log when none runs, and appended under the slot's lock so a spawn
+    /// cannot read the same next `seq` meanwhile.
+    pub async fn note(&self, session_id: &str, payload: AgentEventPayload, app: &Sink) -> Result<()> {
+        let slot = self.slot(session_id).await;
+        let guard = slot.lock().await;
+        let (harness, seq) = match guard.as_ref() {
+            Some(s) => (s.harness, s.seq.fetch_add(1, Relaxed)),
+            None => {
+                let item = get_session_index_item(session_id)
+                    .await?
+                    .with_context(|| format!("no session {session_id}"))?;
+                (item.harness, crate::store::next_seq_by_session_id(session_id).await?)
+            }
+        };
+        let event = AgentEvent::mint(session_id.to_string(), harness, seq, None, None, payload);
+        append_session_event(session_id, event.clone()).await?;
+        drop(guard);
+        app.emit("agent_event", &event)?;
+        Ok(())
+    }
+
     /// Commits the server to exiting if nothing is running, and holds every
     /// send from then on — the process is about to end under it. Counted from
     /// a send's start, since a new session joins the map only once its prompt
@@ -1221,6 +1244,16 @@ impl SessionManager {
                 (cwd, worktree_name.as_deref())
             };
 
+            // Decided before the spawn so the agent's status file already says
+            // `running`; started on the way out, once the child holds its slot.
+            let _setup = crate::worktree_setup::StartOnDrop::new(
+                match worktree_name {
+                    Some(_) => crate::worktree_setup::prepare(session_id, cwd).await,
+                    None => None,
+                },
+                &session_cwd,
+            );
+
             let mut session = Session::init(
                 session_id,
                 harness,
@@ -1593,6 +1626,14 @@ impl SessionManager {
         // fork point it is about to resolve. Every other harness needs the tree
         // to exist first — so Carbon makes it, and then the ordinary snapshot
         // works, which is the more exact of the two baselines.
+        // A fork into a new worktree starts as bare as a new session's.
+        let _setup = crate::worktree_setup::StartOnDrop::new(
+            match &unmade_worktree {
+                Some(item) => crate::worktree_setup::prepare(session_id, &item.project_path).await,
+                None => None,
+            },
+            &session_cwd,
+        );
         let mut pending_worktree = None;
         let (spawn_cwd, baseline) = match unmade_worktree {
             Some(item) if harness.caps().creates_own_worktree => {
@@ -2355,6 +2396,8 @@ impl SessionManager {
             session.kill().await?;
         }
 
+        crate::worktree_setup::stop(session_id).await;
+        crate::worktree_setup::cleanup(&item, true).await;
         let existed = remove_session_worktree(&item).await?;
 
         let relocated = relocate_session_to_project(session_id)
@@ -2389,7 +2432,20 @@ impl SessionManager {
         }
     }
 
+    /// Stops a session for good: its process tree, browser tabs, shares and
+    /// any setup still running. Its worktree's cleanup then runs in the
+    /// background.
     pub async fn settle(&self, session_id: &str) -> Result<()> {
+        let stopped = self.stop_everything(session_id).await;
+        if let Ok(Some(item)) = get_session_index_item(session_id).await {
+            tokio::spawn(async move { crate::worktree_setup::cleanup(&item, true).await });
+        }
+        stopped
+    }
+
+    /// [`Self::settle`] without the cleanup, for a delete that runs it itself
+    /// and must finish it before the tree goes.
+    async fn stop_everything(&self, session_id: &str) -> Result<()> {
         #[cfg(not(windows))]
         let running = self.take(session_id).await;
         crate::surfaces::forget(session_id);
@@ -2422,6 +2478,7 @@ impl SessionManager {
         crate::cef::automation::delete_profile(session_id);
         #[cfg(any(feature = "serve", feature = "desktop"))]
         crate::headless::automation::delete_profile(session_id);
+        crate::worktree_setup::stop(session_id).await;
         killed
     }
 
@@ -2443,7 +2500,7 @@ impl SessionManager {
             Box::pin(self.delete(&child.session_id)).await?;
         }
 
-        self.settle(session_id).await?;
+        self.stop_everything(session_id).await?;
 
         // Best-effort for the same reason the attachments below are, and with
         // one cost worth naming: a removal that fails here orphans the tree
@@ -2461,6 +2518,8 @@ impl SessionManager {
         // naming the orphaned path with no session behind it, which is a
         // channel of its own and not this one.
         if let Some(item) = get_session_index_item(session_id).await? {
+            // Silent: the log it would be filed in is about to go.
+            crate::worktree_setup::cleanup(&item, false).await;
             if let Err(e) = remove_session_worktree(&item).await {
                 eprintln!("could not remove worktree for {session_id}: {e}");
             }
@@ -2490,6 +2549,7 @@ impl SessionManager {
         }
 
         let removed = delete_session(session_id).await?;
+        crate::worktree_setup::forget(session_id).await;
         let deleted = session_id.to_owned();
         crate::terminal::close(move |tab| tab.session == deleted).await?;
         Ok(removed)

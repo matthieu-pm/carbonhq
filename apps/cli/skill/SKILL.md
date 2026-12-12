@@ -622,6 +622,21 @@ unpushed work included, and nothing asks. Before passing it, check the tree
 yourself — `git -C <cwd> status --short` and `git -C <cwd> log @{u}..` or
 against `origin/<default>` — and ask the user, naming what would be lost.
 
+## Worktree setup
+
+```bash
+carbon session setup --wait      # before installing dependencies, building or testing
+carbon session setup             # none, running, done or failed
+carbon session setup --rerun     # copy the files and run setup again in this worktree
+```
+
+A repo's `carbon.json` can name files to copy into each new worktree, a setup
+command and a cleanup command. Carbon runs the setup beside you when a worktree
+session starts. Wait on it before you install or test, and never start your own
+install while it runs. `--wait` gives up after `--timeout` seconds (110 by
+default) and prints `running`: run it again. On `failed` it prints the end of
+the log: tell the user what failed, then fix it or work around it.
+
 ## Saving work for later
 
 ```bash
