@@ -1,3 +1,5 @@
+import { IS_MAC } from "@/lib/platform";
+
 /// Whether the click being handled asked for a new tab: ⌘-click, or a
 /// middle-click, which arrives here replayed as one. Read by the Atoms page's
 /// navigation handlers in `App`, so every Atom row, Board item, card and link
@@ -38,7 +40,7 @@ export function withNewTabIntent(run: () => void) {
 /// Starts listening, and answers how to stop.
 export function installNewTabIntent(): () => void {
   if (typeof window === "undefined") return () => {};
-  const note = (e: MouseEvent) => { pending = e.metaKey && !e.ctrlKey && !!marked(e.target); };
+  const note = (e: MouseEvent) => { pending = (IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !!marked(e.target); };
   const clear = () => { pending = false; };
   // A middle-click on a marked control replays as a ⌘-click, so it lands on
   // the handler a ⌘-click does. Bubble phase, so a handler claiming it first
@@ -48,7 +50,7 @@ export function installNewTabIntent(): () => void {
     if (e.button !== 1 || e.defaultPrevented || !control) return;
     if (control instanceof HTMLButtonElement && control.disabled) return;
     e.preventDefault();
-    control.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, view: window }));
+    control.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: IS_MAC, ctrlKey: !IS_MAC, view: window }));
   };
   window.addEventListener("click", note, true);
   window.addEventListener("click", clear);

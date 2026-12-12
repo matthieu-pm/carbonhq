@@ -15,7 +15,7 @@ const publicPages = [
   {
     path: "/download",
     title: "Download Carbon",
-    description: "Download Carbon for macOS.",
+    description: "Choose a Carbon desktop download for your platform.",
   },
   {
     path: "/font",

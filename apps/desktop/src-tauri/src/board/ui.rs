@@ -1279,18 +1279,24 @@ pub(crate) async fn attach_file(engine: &std::sync::Arc<Engine>, caller: &Caller
     Ok(json!(file_view(engine, meta)))
 }
 
-/// Draws a PDF's first page beside it with macOS's `sips`. Anywhere else, or when `sips`
-/// fails, the PDF shows as a file chip instead, so this never fails the attach.
+/// A preview failure leaves the PDF attached as a file chip.
 async fn pdf_preview(file: &std::path::Path) {
-    if !cfg!(target_os = "macos") {
-        return;
-    }
     let out = preview_path(file);
-    let run = tokio::process::Command::new("/usr/bin/sips")
-        .args(["-s", "format", "png", "-Z", "1200"])
-        .arg(file)
-        .arg("--out")
-        .arg(&out)
+    let mut command = if cfg!(target_os = "linux") {
+        let mut pdf = tokio::process::Command::new("pdftoppm");
+        pdf.args(["-png", "-singlefile", "-scale-to", "1200"])
+            .arg(file)
+            .arg(out.with_extension(""));
+        pdf
+    } else {
+        let mut sips = tokio::process::Command::new("/usr/bin/sips");
+        sips.args(["-s", "format", "png", "-Z", "1200"])
+            .arg(file)
+            .arg("--out")
+            .arg(&out);
+        sips
+    };
+    let run = command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)

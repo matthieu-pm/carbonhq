@@ -687,7 +687,7 @@ async fn browser_call_inner(args: Value) -> Result<Value, String> {
 
 /// Host calls carry values directly to Chromium without an agent tool call or transcript event.
 pub async fn answer_browser(args: Value) -> Result<Value, String> {
-    #[cfg(all(feature = "cef", target_os = "macos"))]
+    #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux")))]
     if !crate::is_server() {
         return crate::cef::automation::secret_handoff(args).await;
     }

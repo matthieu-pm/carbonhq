@@ -7,9 +7,9 @@ import { invoke } from "@/lib/transport";
 export type IslandKey = "control" | "option" | "command";
 
 export const ISLAND_KEYS: { value: IslandKey; label: string }[] = [
-  { value: "control", label: "⌃ Control" },
-  { value: "option", label: "⌥ Option" },
-  { value: "command", label: "⌘ Command" },
+  { value: "control", label: IS_MAC ? "⌃ Control" : "Control" },
+  { value: "option", label: IS_MAC ? "⌥ Option" : "Alt" },
+  { value: "command", label: IS_MAC ? "⌘ Command" : "Super" },
 ];
 
 export const ISLAND_KEY = "ade.islandKey";
@@ -21,7 +21,6 @@ let soundWrite = Promise.resolve();
 
 /// Write in toggle order so a slower defaults write cannot restore an older choice.
 export function applyIslandNotificationSound(on = soundsOn()): Promise<void> {
-  if (!IS_MAC) return Promise.resolve();
   soundWrite = soundWrite
     .then(() => invoke<void>("set_island_pref", { name: "island.notificationSound", value: on ? "on" : "off" }))
     .catch((err) => console.warn("[island]", err));
@@ -34,7 +33,6 @@ export function applyIslandNotificationSound(on = soundsOn()): Promise<void> {
 /// just made is passed in, since storage is written inside a state updater
 /// React may not have run yet.
 export async function applyIsland(pick: { on?: boolean; key?: IslandKey } = {}) {
-  if (!IS_MAC) return;
   const on = pick.on ?? enabled();
   const key = on ? (pick.key ?? readLocalStorage<IslandKey>(ISLAND_KEY, "control")) : "off";
   try {
@@ -48,6 +46,6 @@ export async function applyIsland(pick: { on?: boolean; key?: IslandKey } = {}) 
 /// process, since the switch says nothing about an island the reader quit. A
 /// failed ask reads as no island, so the banner is the one lost to doubt never.
 export async function islandOn(): Promise<boolean> {
-  if (!IS_MAC || !enabled()) return false;
+  if (!enabled()) return false;
   return invoke<boolean>("island_running").catch(() => false);
 }

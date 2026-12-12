@@ -1,3 +1,4 @@
+import { IS_MAC } from "@/lib/platform";
 import { useCanvasDesktop } from "@/hooks/useCanvasDesktop";
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
@@ -718,7 +719,7 @@ function App() {
       else goToSession(() => void selectAndLeaveCrew(landing.sessionId));
     } else if (landing.kind === "refused") {
       pushNotice({ sessionId: "atoms-link", kind: "link-refused", label: "Can’t open in a new tab",
-        detail: "This opens outside Atoms. Click it without ⌘ to go there." });
+        detail: `This opens outside Atoms. Click it without ${IS_MAC ? "⌘" : "Ctrl"} to go there.` });
     }
   };
   const goAtoms = (view: AtomsView, click = atomsClick()) => landAtoms({ kind: "view", view }, click);

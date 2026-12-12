@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE_LOWER, SHOW_IN_FILES } from "@/lib/platform";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, Download, FolderOpen, Loader2, RotateCw, Trash2 } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -195,7 +196,7 @@ function Setup({ status, server, onStarted }: { status: VideoEditorStatus; serve
     setError(null);
     setUpEditor(server).then(onStarted, (reason) => setError(String(reason)));
   };
-  const where = server === LOCAL ? "this Mac" : "the server that owns this video";
+  const where = server === LOCAL ? LOCAL_MACHINE_LOWER : "the server that owns this video";
   if (status.state === "installing") {
     return <div role="status" className="spaces-empty"><Loader2 className="size-5 animate-spin" /><h3>Setting up the video editor</h3>
       <p>{status.stage ?? "Working"}… This happens once on {where}.</p></div>;
@@ -258,7 +259,7 @@ function Exports({ video }: { video: LocatedVideo }) {
       <VideoPlayer src={fileSrc(qualify(item.path, video.server), true)} />
       <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
         <span className="truncate">{item.path.split("/").pop()}</span>
-        {video.server === LOCAL && inApp && <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label="Show in Finder" onClick={() => void revealItemInDir(item.path!)}><FolderOpen /></Button>}
+        {video.server === LOCAL && inApp && <Button variant="ghost" size="icon-xs" className="ml-auto" aria-label={SHOW_IN_FILES} onClick={() => void revealItemInDir(item.path!)}><FolderOpen /></Button>}
       </div>
     </div>)}
   </aside>;

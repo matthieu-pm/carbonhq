@@ -35,12 +35,17 @@ fn install_bundled(shell: Option<PathBuf>) -> Result<(), String> {
     };
     let home = std::env::home_dir().ok_or("no home directory")?;
     let dest = home.join(".local/bin/carbon");
+    // A standalone Linux CLI updates together with its adjacent carbon-serve.
+    #[cfg(target_os = "linux")]
+    if dest.with_file_name("carbon-serve").exists() || dest.is_symlink() || (dest.exists() && !is_plain_carbon(&dest)) {
+        return Ok(());
+    }
     copy_if_changed(&bundled, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
 
     // A CLI installed elsewhere with `CARBON_INSTALL_DIR` sits ahead of this copy
     // on the reader's PATH, and would keep answering stale. A symlink is left
     // alone: somebody pointed it at a build of their own on purpose.
-    if let Some(shell) = shell.filter(|p| *p != dest && is_plain_carbon(p)) {
+    if let Some(shell) = shell.filter(|p| cfg!(target_os = "macos") && *p != dest && is_plain_carbon(p)) {
         if let Err(e) = copy_if_changed(&bundled, &shell) {
             eprintln!("[cli install] {}: {e}", shell.display());
         }

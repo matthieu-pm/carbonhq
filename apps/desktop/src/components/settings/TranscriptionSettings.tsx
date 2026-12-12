@@ -1,3 +1,4 @@
+import { LOCAL_MACHINE_LOWER } from "@/lib/platform";
 import { useState } from "react";
 
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -311,7 +312,7 @@ export default function TranscriptionSettings({
           {/* The one thing worth saying here, and the reason the download is
               worth its size: nothing is sent anywhere. */}
           <p className="text-ui text-muted-foreground">
-            Transcription runs on this Mac. Audio never leaves it.
+            Transcription runs on {LOCAL_MACHINE_LOWER}. Audio never leaves it.
           </p>
         </div>
 
