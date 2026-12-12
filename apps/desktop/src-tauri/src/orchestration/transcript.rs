@@ -21,6 +21,11 @@ pub(super) const FORWARDED_WAIT_SECS: u64 = 100;
 
 const POLL: Duration = Duration::from_millis(250);
 
+/// How long a wait trusts the log over the index. The status is published a
+/// few git calls before the turn's last line is appended, and a restart resets
+/// a running status without logging any end, so the log may never catch up.
+const SETTLE: Duration = Duration::from_secs(2);
+
 /// One page of the session's transcript, after `after`.
 pub(super) async fn read(request: ReadSession) -> Result<Response> {
     let item = indexed(&request.session_id).await?;
@@ -50,13 +55,25 @@ pub(super) async fn wait(request: WaitSession) -> Result<Response> {
     let id = request.session_id.as_str();
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(request.timeout_secs.min(WAIT_MAX_SECS));
+    let mut settle_until = None;
     loop {
+        // Inbox before status: the worker publishes `in_progress` before it
+        // marks a delivery submitted, so this order cannot miss both.
+        let pending = delivery_pending(id).await?;
         let item = indexed(id).await?;
+        // A settled session takes no mail until it is brought back.
+        let busy = item.status == SessionStatus::InProgress || (pending && !item.archived);
         let questions = tasks::live_questions(id);
-        let busy = item.status == SessionStatus::InProgress || delivery_pending(id).await?;
-        let out_of_time = tokio::time::Instant::now() >= deadline;
+        let now = tokio::time::Instant::now();
+        let out_of_time = now >= deadline;
         if !busy || !questions.is_empty() || out_of_time {
-            let (position, last_turn) = scan(id, |events| tail(events)).await?;
+            let Tail { position, last_turn, settled } = scan(id, |events| tail(events)).await?;
+            if !busy && !settled && questions.is_empty() && !out_of_time
+                && now < *settle_until.get_or_insert(now + SETTLE)
+            {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
             return Ok(Response::Waited {
                 wait: SessionWaited {
                     session_id: item.session_id,
@@ -116,23 +133,26 @@ where
 /// half an event.
 pub(super) struct Lines<R> {
     reader: R,
-    line: String,
+    line: Vec<u8>,
     position: u64,
 }
 
 impl<R: AsyncBufRead + Unpin> Lines<R> {
     fn new(reader: R) -> Self {
-        Self { reader, line: String::new(), position: 0 }
+        Self { reader, line: Vec::new(), position: 0 }
     }
 
+    /// Bytes, not `read_line`: an append cut inside a multibyte character is
+    /// invalid UTF-8, and `read_line` fails the whole read on it.
     async fn next(&mut self) -> Result<Option<(u64, &str)>> {
         self.line.clear();
-        let read = self.reader.read_line(&mut self.line).await?;
-        if read == 0 || !self.line.ends_with('\n') {
+        let read = self.reader.read_until(b'\n', &mut self.line).await?;
+        if read == 0 || self.line.last() != Some(&b'\n') {
             return Ok(None);
         }
         self.position += 1;
-        Ok(Some((self.position, self.line.trim_end())))
+        let text = std::str::from_utf8(&self.line).unwrap_or_default();
+        Ok(Some((self.position, text.trim_end())))
     }
 }
 
@@ -167,19 +187,33 @@ async fn page<R: AsyncBufRead + Unpin>(
     Ok((items, lines.position.max(after), false))
 }
 
-/// The log's length and how its newest main-thread turn ended.
-async fn tail<R: AsyncBufRead + Unpin>(mut lines: Lines<R>) -> Result<(u64, Option<String>)> {
-    let mut last = None;
-    while let Some((_, line)) = lines.next().await? {
-        // Cheap test first: most lines are not a turn's end.
-        if !line.contains("\"turn_completed\"") {
+#[derive(Debug, PartialEq)]
+struct Tail {
+    position: u64,
+    last_turn: Option<String>,
+    /// No prompt is logged after the newest turn's end.
+    settled: bool,
+}
+
+/// The log's length, how its newest main-thread turn ended, and whether a
+/// prompt came after that end.
+async fn tail<R: AsyncBufRead + Unpin>(mut lines: Lines<R>) -> Result<Tail> {
+    let (mut last_turn, mut turn_at, mut prompt_at) = (None, 0, 0);
+    while let Some((position, line)) = lines.next().await? {
+        // Cheap test first: most lines are neither.
+        if !line.contains("\"turn_completed\"") && !line.contains("\"user_message\"") {
             continue;
         }
-        if let Some(AgentEvent { payload: AgentEventPayload::TurnCompleted { status, stop_reason, .. }, .. }) = main_thread(line) {
-            last = Some(outcome(&status, stop_reason.as_deref()).to_string());
+        match main_thread(line).map(|e| e.payload) {
+            Some(AgentEventPayload::TurnCompleted { status, stop_reason, .. }) => {
+                last_turn = Some(outcome(&status, stop_reason.as_deref()).to_string());
+                turn_at = position;
+            }
+            Some(AgentEventPayload::UserMessage { .. }) => prompt_at = position,
+            _ => {}
         }
     }
-    Ok((lines.position, last))
+    Ok(Tail { position: lines.position, last_turn, settled: prompt_at < turn_at || prompt_at == 0 })
 }
 
 fn outcome(status: &TurnStatus, stop_reason: Option<&str>) -> &'static str {
@@ -337,11 +371,34 @@ mod tests {
         assert_eq!(next, 7);
     }
 
+    async fn tail_of(log: &str) -> Tail {
+        tail(Lines::new(log.as_bytes())).await.unwrap()
+    }
+
     #[tokio::test]
     async fn the_tail_names_the_last_turn() {
-        assert_eq!(tail(Lines::new(log().as_bytes())).await.unwrap(), (7, Some("success".into())));
+        assert_eq!(tail_of(&log()).await, Tail { position: 7, last_turn: Some("success".into()), settled: true });
         let stopped = log() + &line(9, false, json!({"type": "turn_completed", "status": "error", "stopReason": "interrupted", "finalText": null, "usage": null, "durationMs": 1}));
-        assert_eq!(tail(Lines::new(stopped.as_bytes())).await.unwrap(), (8, Some("interrupted".into())));
-        assert_eq!(tail(Lines::new(&b""[..])).await.unwrap(), (0, None));
+        assert_eq!(tail_of(&stopped).await.last_turn.as_deref(), Some("interrupted"));
+        assert_eq!(tail_of("").await, Tail { position: 0, last_turn: None, settled: true });
+    }
+
+    /// The index reads `completed` a few git calls before the turn's end is
+    /// logged; a wait landing there must not report the previous turn.
+    #[tokio::test]
+    async fn a_prompt_after_the_last_turn_end_is_unsettled() {
+        let asked = log() + &line(7, false, json!({"type": "user_message", "text": "again"}));
+        assert!(!tail_of(&asked).await.settled);
+        assert!(!tail_of(&line(0, false, json!({"type": "user_message", "text": "first"}))).await.settled);
+    }
+
+    #[tokio::test]
+    async fn an_append_cut_inside_a_character_waits_too() {
+        let half = line(6, false, json!({"type": "user_message", "text": "日本"}));
+        let cut = half.find('日').unwrap() + 1;
+        let log = [log().as_bytes(), &half.as_bytes()[..cut]].concat();
+        assert!(std::str::from_utf8(&log).is_err(), "the cut must split the character");
+        let (items, next, _) = page(Lines::new(&log[..]), 0, 20, 4000, false).await.unwrap();
+        assert_eq!((items.len(), next), (2, 7));
     }
 }
