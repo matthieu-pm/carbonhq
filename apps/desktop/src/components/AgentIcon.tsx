@@ -130,6 +130,12 @@ export default function AgentIcon({
       return <OpenAiIcon className={className} />;
     // Monochrome by design, like OpenAI's, so `brand` leaves it on
     // `currentColor` and the row still reads as one set.
+    case "vibe":
+      return (
+        <svg className={className} viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+          <path d="M0 2h4v4h4v4h4V6h4V2h4v16h-4v-8h-4v4H8v-4H4v8H0z" />
+        </svg>
+      );
     case "pi":
       return <PiIcon className={className} />;
     case "fx":

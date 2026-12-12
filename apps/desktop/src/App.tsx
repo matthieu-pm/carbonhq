@@ -84,7 +84,7 @@ import { usePrMarks } from "@/hooks/usePrMarks";
 import { usePrReady } from "@/hooks/usePrReady";
 import { useWorkStatus } from "@/hooks/useWorkStatus";
 import HandoffRow from "@/components/composer/HandoffRow";
-import HomeCards from "@/components/home/HomeCards";
+import HomeCards, { type ProfileHeatmap } from "@/components/home/HomeCards";
 import { trackFeature } from "@/lib/analytics";
 import { handoffActions } from "@/lib/handoff";
 import { prTabVisible, usePullRequest } from "@/hooks/usePullRequest";
@@ -272,6 +272,7 @@ import {
   activeSpace,
   allowedInSpace,
   inSpace,
+  projectMove,
   moveSpace,
   sessionInSpace,
   spaceNames,
@@ -3848,6 +3849,10 @@ function App() {
       profileAppearances={profileAppearances}
       onProfileChange={changeSpace}
       onUpdateProject={updateProject}
+      onMoveProject={(path, target) => {
+        const move = projectMove(projects, path, target);
+        if (move) return moveProject(path, move.delta, move.pinned);
+      }}
       onSetProjectPinned={(path, pinned) => void setProjectPinned(path, pinned)}
       onRemoveProject={(path) => void handleRemoveProject(path)}
       onArchiveChats={(ids) => void archiveChats(ids)}
@@ -3969,11 +3974,13 @@ function App() {
     settleNewTab(browserSessionId, viewTab, view);
     setViewTab(view);
   };
-  const openUrlFromNewTab = (url: string) => {
-    settleNewTab(browserSessionId, viewTab);
+  const openBrowserFromNewTab = fromNewTab(() => {
     if (shownSession) changeDock((d) => expandTab(d, "browser"));
     setPendingTab(browserSessionId, true);
     setViewTab("browser");
+  });
+  const openUrlFromNewTab = (url: string) => {
+    openBrowserFromNewTab();
     void openInBrowser(browserSessionId, url, true).catch(() => undefined);
   };
   const newTabTools: NewTabAction[] = [
@@ -3984,11 +3991,7 @@ function App() {
         else setFullTerminalAsked(true);
       }) },
     ] : []),
-    { tool: "browser", open: fromNewTab(() => {
-      if (shownSession) return expandView("browser");
-      setPendingTab(browserSessionId, true);
-      setViewTab("browser");
-    }) },
+    { tool: "browser", open: openBrowserFromNewTab },
     ...(shownSession ? [{ tool: "files" as const, open: fromNewTab(() => setViewTab("files")) }] : []),
     ...(pagesEnabled ? [
       { tool: "page" as const, open: docFromNewTab(false) },
@@ -4313,8 +4316,9 @@ function App() {
     working: busy,
   };
 
-  const activityCards = (
+  const activityCards = (heatmap?: ProfileHeatmap) => (
     <HomeCards
+      heatmap={heatmap}
       sessions={homeSessions}
       statusBySession={statusBySession}
       asking={askingSessions}
@@ -4384,7 +4388,7 @@ function App() {
       // The issues page fills the column, so the centred empty-composer state
       // is wrong there even with no session selected.
       centered={!shownSession && !issuesOpen && viewTab === "chat"}
-      home={{ open: activityOpen, cards: profileOpen ? null : activityCards }}
+      home={{ open: activityOpen, cards: profileOpen ? null : activityCards() }}
       panelLeft={panelSide === "left"}
       panelOpen={issuesOpen && !!pickedIssue}
       summaryLayoutRef={summary.ref}
@@ -4886,8 +4890,7 @@ function App() {
     <LinkDialog />
     {profileOpen && (
       <ProfilePage profile={userProfile} onSave={saveProfile} onClose={closeSettings} rail={rail}
-        navigation={navigation} activity={activityCards} fullscreen={fullscreen} server={activeServer}
-        serverName={currentServer?.name ?? "Carbon server"} />
+        navigation={navigation} activity={activityCards} fullscreen={fullscreen} />
     )}
     {/* Mounted here rather than in the sidebar, which unmounts whole when it
         collapses and would take ⌘, with it. Not before idle, see

@@ -8,7 +8,7 @@ use crate::{
 };
 use std::collections::HashMap;
 #[cfg(feature = "desktop")]
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, WindowEvent};
 
 /// `anyhow::bail!` for a function returning [`Fail`]: `bail!` returns the bare
 /// `anyhow::Error`, which does not coerce, where `?` would have converted it.
@@ -478,6 +478,7 @@ async fn list_models(sink: Sink, harness: Option<harness::Harness>) -> Vec<Model
         harness::Harness::Grok => harness::grok::models::list().await,
         harness::Harness::Codex => harness::codex::models::list().await,
         harness::Harness::ClaudeCode => harness::claude_code::models::list(&sink).await,
+        harness::Harness::Vibe => harness::vibe::models().await,
         acp @ harness::Harness::Acp(_) => harness::agents::list_models(acp),
         other => models::models_for(other),
     }
@@ -497,6 +498,7 @@ async fn refresh_models() {
     // grok's is one `initialize` on a throwaway child, so the next read simply
     // asks again.
     harness::grok::models::forget();
+    harness::vibe::forget();
     harness::codex::models::forget();
     harness::claude_code::models::forget();
 }
@@ -590,7 +592,7 @@ async fn list_slash_commands(cwd: &str, harness: Harness) -> Result<Vec<SlashCom
         // grok has no commands. See `harness/grok/commands.rs`.
         Harness::Grok => harness::grok::commands::list_commands(cwd).await?,
         // The wire's, like grok's, and pending until a session has published it.
-        acp @ Harness::Acp(_) => harness::agents::list_commands(acp, cwd)?,
+        acp @ (Harness::Vibe | Harness::Acp(_)) => harness::agents::list_commands(acp, cwd)?,
         Harness::Other(_) => Vec::new(),
     })
 }
@@ -967,15 +969,7 @@ pub fn run() {
         .manage(quit::PendingQuit::default())
         .manage(transcription::TranscriptionState::default())
         .menu(quit::menu)
-        .on_menu_event(|app, event| {
-            if event.id() == quit::QUIT_ID {
-                quit::request(app);
-            } else if event.id() == updater::CHECK_UPDATE_ID {
-                if let Err(e) = app.emit(updater::CHECK_UPDATE_REQUESTED, ()) {
-                    eprintln!("[check update emit err] {e}");
-                }
-            }
-        })
+        .on_menu_event(quit::on_menu_event)
         .on_window_event(|window, event| {
             // The dialog answers with `confirm_quit`, which exits outright — so
             // this arm never has to let a close through.

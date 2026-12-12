@@ -2,8 +2,8 @@
 //! window, one set of tabs per session.
 //!
 //! Three things had to be true for this to work at all, and each is a
-//! function below: the framework loads from wherever the bundle (or the dev
-//! layout) keeps it (`init`); Tao's `NSApplication` subclass gains the
+//! function below: the framework loads from the verified download
+//! (`init`); Tao's `NSApplication` subclass gains the
 //! `CefAppProtocol` methods Chromium calls on `NSApp` (`patch_nsapp`); and
 //! CEF's message loop is pumped from the main thread without owning it
 //! (`start_pump`), since Tao already runs the run loop.
@@ -46,8 +46,6 @@ mod annotate;
 #[path = "downloads.rs"]
 mod downloads;
 
-#[cfg(target_os = "macos")]
-const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 #[cfg(target_os = "macos")]
 const HELPER: &str = "Carbon Helper.app/Contents/MacOS/Carbon Helper";
 
@@ -197,9 +195,8 @@ struct TabsEvent {
 
 /// Where the helpers and the framework live. The helpers ship in the bundle's
 /// `Contents/Frameworks`, or in the dev layout `scripts/cef-dev-bundle.sh`
-/// assembles beside the debug binary, shaped like a bundle so CEF resolves
-/// them the same way. The framework sits beside them only in dev, where that
-/// script links it in; a release loads the one `chromium` downloaded.
+/// assembles beside the debug binary. Both load the verified download
+/// because the SDK framework lacks H.264 even at the same CEF version.
 struct Paths {
     framework: PathBuf,
     helpers: PathBuf,
@@ -217,8 +214,7 @@ fn paths() -> Option<Paths> {
         exe_dir.join("../..").canonicalize().ok()?
     };
     let helpers = bundle.join("Contents/Frameworks");
-    let beside = helpers.join(FRAMEWORK);
-    let framework = if beside.exists() { beside } else { crate::chromium::installed_framework()? };
+    let framework = crate::chromium::installed_framework()?;
     Some(Paths { framework, helpers, bundle })
 }
 
@@ -250,12 +246,6 @@ fn not_ready_reason() -> String {
     return "Chromium runtime missing; install Carbon's CEF runtime or set CARBON_CEF_DIR".into();
 }
 
-/// A framework beside the helpers is the dev layout, and nothing to fetch.
-#[cfg(target_os = "macos")]
-fn dev_framework() -> Option<PathBuf> {
-    paths().filter(|p| p.framework.starts_with(&p.helpers)).map(|p| p.framework)
-}
-
 /// A dev build's profile root is in its own home, as its socket is:
 /// Chromium holds a singleton lock on the root, so a dev build sharing the
 /// release app's, or another worktree's, would fail to initialize and exit
@@ -273,7 +263,7 @@ fn browser_dir() -> PathBuf {
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     #[cfg(target_os = "macos")]
-    crate::chromium::start(app.clone(), dev_framework());
+    crate::chromium::start(app.clone());
 }
 
 static STARTED: Mutex<Option<bool>> = Mutex::new(None);

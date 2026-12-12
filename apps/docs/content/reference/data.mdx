@@ -63,7 +63,7 @@ Deleting a session removes, from the machine that owns it:
 - its worktree and the worktree's branch, if it had one,
 - any hidden sessions it started that only appear in its crew.
 
-It does not remove the agent's own record of the conversation. Claude Code, Codex, fx and Grok Build keep their own transcripts in their own folders (below). A pushed branch and any pull request stay on GitHub.
+It does not remove the agent's own record of the conversation. Claude Code, Codex, fx, Mistral Vibe and Grok Build keep their own transcripts in their own folders (below). A pushed branch and any pull request stay on GitHub.
 
 **Settling** a session is not deleting it. Settle stops it and removes its browser profile, so it starts signed out of websites if you unsettle it. The transcript, attachments and worktree stay until you delete the worktree or the session. See [Sessions](/using-carbon/sessions).
 
@@ -101,6 +101,7 @@ Carbon runs each agent's own CLI and does not store agent logins. Each agent kee
 | Codex | `~/.codex` |
 | pi | `~/.pi/agent` |
 | fx | `~/.fx` |
+| Mistral Vibe | `~/.vibe` or `VIBE_HOME` |
 | Grok Build | `~/.grok` |
 | GitHub CLI | `gh`'s own config. Carbon uses it for pull requests and GitHub issues and stores no GitHub token. |
 

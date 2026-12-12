@@ -90,6 +90,7 @@ pub struct AcpSession {
 
 fn agent_id(harness: Harness) -> Result<&'static str> {
     match harness {
+        Harness::Vibe => Ok("builtin:vibe"),
         Harness::Acp(id) => Ok(id),
         other => bail!("{} is not an ACP agent", other.label()),
     }
@@ -116,7 +117,16 @@ pub async fn init(
         next_seq_by_session_id(session_id).await?
     };
 
-    let launch = catalog::launch(id).await?;
+    let launch = if harness == Harness::Vibe {
+        catalog::Launch {
+            program: crate::binpath::agent_binary(harness).await,
+            args: vec![],
+            env: BTreeMap::new(),
+            package: None,
+        }
+    } else {
+        catalog::launch(id).await?
+    };
     // A custom agent's own PATH leads, so tool dirs its owner named still win.
     let path = match launch.env.get("PATH").filter(|p| !p.is_empty()) {
         Some(own) => format!("{own}:{}", crate::harness::agent_path(&launch.program)),
@@ -226,6 +236,10 @@ pub async fn init(
         if let Some(effort) = effort {
             set_effort(&session, effort, app).await?;
         }
+        if harness == Harness::Vibe {
+            set_mode(&session, crate::harness::vibe::mode(permission_mode), app).await?;
+            return persist_options(&session).await;
+        }
         let mode = PENDING_MODES.lock().unwrap().get(session_id).cloned();
         if let Some(mode) = &mode { set_mode(&session, mode, app).await?; }
         let mut remembered = indexed.as_ref().map(|item| item.agent_config.clone()).unwrap_or_default();
@@ -283,6 +297,15 @@ pub async fn init(
             crate::local_servers::kill_descendants(root).await;
         }
         let _ = child.kill().await;
+        if harness == Harness::Vibe {
+            let (model, effort) =
+                crate::harness::vibe::confirmed_settings(&session.options.lock().unwrap());
+            // A failed startup leaves no live child to enforce the requested stance on retry.
+            crate::store::touch_session_index_item(
+                session_id, model, effort, ApprovalPolicy::Manual, false,
+            ).await?;
+            bail!("Vibe could not apply your selection. Your prompt was not sent. {error:#}");
+        }
         return Err(error.context("Your selection could not be applied. Your prompt was not sent"));
     }
     PENDING_OPTIONS.lock().unwrap().remove(session_id);
@@ -305,8 +328,6 @@ pub async fn init(
         harness,
         model: acknowledged_model.map(ModelId::new).unwrap_or_default(),
         effort,
-        // Recorded but never sent: the agent's own modes are its stance, set
-        // through `set_agent_mode`.
         permission_mode,
         fast: false,
         seq,
@@ -838,11 +859,17 @@ pub async fn set_mode(session: &AcpSession, mode: &str, app: &Sink) -> Result<()
 }
 
 /// Writes one prompt as a turn. The answer is the turn's end, read by the loop.
-pub async fn start_turn(session: &AcpSession, text: &str) -> Result<()> {
+pub async fn start_turn(session: &AcpSession, text: &str, images: &[crate::attachments::PreparedImage]) -> Result<()> {
+    let mut prompt = vec![json!({"type": "text", "text": text})];
+    if session.harness == Harness::Vibe {
+        prompt.extend(images.iter().map(|image| {
+            json!({"type": "image", "mimeType": image.mime_type, "data": image.data})
+        }));
+    }
     let mut running = session.prompt_id.lock().expect("acp prompt id poisoned");
     let id = session.client.request_detached(
         "session/prompt",
-        json!({"sessionId": session.id, "prompt": [{"type": "text", "text": text}]}),
+        json!({"sessionId": session.id, "prompt": prompt}),
     )?;
     *running = Some(id);
     Ok(())
@@ -882,7 +909,7 @@ pub fn list_models(harness: Harness) -> Vec<Model> {
             default_effort: None,
             arg: choice.value.clone(),
             provider: String::new(),
-            accepts_images: false,
+            accepts_images: harness == Harness::Vibe,
             secondary: false,
             supports_fast: false,
         })
@@ -907,7 +934,7 @@ pub fn find_model(harness: Harness, id: &ModelId) -> Option<Model> {
                 default_effort: None,
                 arg: id.to_string(),
                 provider: String::new(),
-                accepts_images: false,
+                accepts_images: harness == Harness::Vibe,
                 secondary: false,
                 supports_fast: false,
             })
@@ -1000,7 +1027,8 @@ fn remember_commands(harness: Harness, cwd: &str, published: Vec<parser::Availab
     };
     let rows: Vec<SlashCommand> = published
         .into_iter()
-        .filter(|c| !c.name.is_empty() && !WITHHELD.contains(&c.name.as_str()))
+        .filter(|c| !c.name.is_empty())
+        .filter(|c| !WITHHELD.contains(&c.name.as_str()) || (harness == Harness::Vibe && c.name == "compact"))
         .map(|c| SlashCommand {
             description: crate::harness::claude_code::commands::first_sentence(&c.description),
             argument_hint: c.input.and_then(|i| i.hint).unwrap_or_default(),

@@ -23,14 +23,15 @@ use ts_rs::TS;
 use crate::harness::Harness;
 use crate::Fail;
 
-use Harness::{ClaudeCode as Claude, Codex, Fx, Grok, Pi};
+use Harness::{ClaudeCode as Claude, Codex, Fx, Grok, Pi, Vibe};
 
 /// Folders under the home directory, the agents reading each, and whether a
 /// new skill may be created there. The second group is folders only one
 /// rarer agent reads, listed where they exist and never offered for creation.
 const GLOBAL_ROOTS: &[(&str, &[Harness], bool)] = &[
     (".claude/skills", &[Claude, Grok, Fx], true),
-    (".agents/skills", &[Codex, Pi, Grok, Fx], true),
+    (".agents/skills", &[Codex, Pi, Grok, Fx, Vibe], true),
+    (".vibe/skills", &[Vibe], true),
     (".codex/skills", &[Codex, Fx], true),
     (".grok/skills", &[Grok], true),
     (".pi/agent/skills", &[Pi], true),
@@ -44,7 +45,8 @@ const GLOBAL_ROOTS: &[(&str, &[Harness], bool)] = &[
 /// not its `.codex/skills` (measured with `skills/list`), which fx does read.
 const PROJECT_ROOTS: &[(&str, &[Harness], bool)] = &[
     (".claude/skills", &[Claude, Grok, Fx], true),
-    (".agents/skills", &[Codex, Pi, Grok, Fx], true),
+    (".agents/skills", &[Codex, Pi, Grok, Fx, Vibe], true),
+    (".vibe/skills", &[Vibe], true),
     (".grok/skills", &[Grok], true),
     (".pi/skills", &[Pi], true),
     (".codex/skills", &[Fx], false),
@@ -58,7 +60,7 @@ const PROJECT_ROOTS: &[(&str, &[Harness], bool)] = &[
 /// The folders `carbon skill install` writes, where `carbon` is Carbon's.
 const CARBON_HOMES: &[&str] = &[".claude/skills", ".codex/skills", ".agents/skills"];
 
-/// The two folders that reach all five agents between them, in the home
+/// The two folders that reach all built-in agents between them, in the home
 /// directory and in a project alike. A shared skill lives in one and is linked
 /// into the other (CBN-59).
 ///
@@ -365,7 +367,7 @@ pub async fn list_skills(discover_pi: Option<bool>) -> Result<SkillsListing, Fai
                     if let Some(other) = partner(&k.path).filter(|_| k.path.ends_with(EVERYONE[0])) {
                         targets.push(SkillRoot {
                             id: format!("everyone:{}", k.path.display()),
-                            readers: vec![Claude, Codex, Grok, Fx, Pi],
+                            readers: Harness::ALL.to_vec(),
                             shared_with: Some(other.to_string_lossy().into_owned()),
                             ..root_of(k, Vec::new(), None)
                         });

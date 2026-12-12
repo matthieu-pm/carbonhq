@@ -113,5 +113,29 @@
       "plan": "The picker hides plan; inherited plan runs with on-request approval and a read-only sandbox.",
       "dontAsk": "The picker hides dontAsk; inherited dontAsk runs with never approval and a workspace-write sandbox."
     }
+  },
+  "vibe": {
+    "live": {
+      "model": "locked",
+      "effort": "locked",
+      "stance": "locked",
+      "fast": "locked"
+    },
+    "modes": [
+      "manual",
+      "auto",
+      "bypassPermissions"
+    ],
+    "fallbacks": {
+      "plan": "manual",
+      "dontAsk": "auto"
+    },
+    "inheritedModes": [],
+    "reasons": {
+      "live": "Vibe settings apply between prompts.",
+      "auto": "Vibe accepts file edits and asks before running commands.",
+      "plan": "Vibe has no plan mode. Ask keeps approval on.",
+      "dontAsk": "Use Accept Edits without granting unrestricted command execution."
+    }
   }
 }

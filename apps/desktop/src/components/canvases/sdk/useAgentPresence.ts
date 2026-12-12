@@ -11,6 +11,7 @@ import type { Agent } from "./primitive";
 const AGENTS: Record<Harness, Agent> = {
   claude_code: { name: "Claude", color: "#d97757" },
   codex: { name: "Codex", color: "#10a37f" },
+  vibe: { name: "Vibe", color: "#e56a18" },
   grok: { name: "Grok", color: "#5b6ee1" },
   pi: { name: "pi", color: "#7c3aed" },
   fx: { name: "fx", color: "#0ea5e9" },

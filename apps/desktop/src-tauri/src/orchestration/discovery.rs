@@ -146,7 +146,7 @@ async fn model_arg(harness: Harness, id: &ModelId) -> Option<String> {
         Harness::Pi => crate::harness::pi::models::find(id).await,
         Harness::Fx => crate::harness::fx::models::find(id).await,
         Harness::Grok => crate::harness::grok::models::find(id).await,
-        Harness::Acp(_) => crate::harness::agents::find_model(harness, id),
+        Harness::Vibe | Harness::Acp(_) => crate::harness::agents::find_model(harness, id),
         Harness::Other(_) => None,
     };
     Some(
