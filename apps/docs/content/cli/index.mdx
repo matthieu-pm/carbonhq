@@ -87,7 +87,7 @@ Delegated tasks, persisted message delivery and recovery are available with CLI 
 | Command | What it does | Page |
 |---|---|---|
 | `carbon harness` / `carbon model` | Discover availability, capabilities and model settings | [Harnesses and models](/cli/capabilities) |
-| `carbon session` | Start, list, message, rename, stop, settle and set aside sessions | [Sessions](/cli/sessions) |
+| `carbon session` | Start, list, read, wait on, message, rename, stop, settle and set aside sessions | [Sessions](/cli/sessions) |
 | `carbon task` | Read a delegated task’s status and result, wait, cancel, or adopt one delegated before an update | [Orchestration](/cli/orchestration#track-a-delegated-task) |
 | `carbon recovery` | Inspect an interruption, resume, retry a confirmed failure or dismiss it | [Recovery](/cli/recovery) |
 | `carbon video` | Save an MP4 to Spaces | [Videos](/using-carbon/spaces#videos) |
@@ -137,5 +137,4 @@ Three messages distinguish a blocked socket, an absent server and another connec
 ## Limits
 
 - Commands that use sessions or stored data need a Carbon server running locally. Supported commands can reach its connected machines with `--machine`.
-- You cannot read another session's transcript from the CLI. See [Orchestration](/cli/orchestration#limits).
 - Issue comments and status changes write to Linear. GitHub issue tags are supported, but tracker writes use GitHub's own tools. See [Issues](/cli/issues).

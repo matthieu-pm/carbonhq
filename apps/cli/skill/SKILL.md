@@ -480,8 +480,41 @@ Each row carries the session id, title, status (`idle`, `in_progress`,
 `completed`), and branch. A session created by another one also says which —
 `spawned by <id>` in the table, `parentSessionId` in the JSON. This is how you
 check on ordinary sessions you started. Opt-in delegated tasks report automatically;
-for ordinary sessions, poll
-`carbon session ls` if you need to know when one finishes.
+for an ordinary session, `carbon session wait` (below) tells you when its turn ends.
+
+## Reading a session and waiting for it
+
+```bash
+carbon session read <session-id>                      # messages, oldest first, as JSON
+carbon session read <session-id> --activity           # tool calls, results and turn ends too
+carbon session read <session-id> --after <position>   # only what came after
+carbon session wait <session-id> --timeout 60         # until its turn ends
+```
+
+`read` returns one page of the session's transcript. Each item has a
+`position`, a `kind` (`user`, `assistant`, and with `--activity` also
+`tool_call`, `tool_result`, `turn_end` and `error`) and its `text`. A relayed
+message names its sender in `from`; a tool result joins its call on `callId`.
+Subagent work is left out. Pages hold 20 items by default (`--limit`, up to
+100). Items are cut at 4000 characters by default (`--max-chars`, up to 50000),
+and a cut item says `"truncated": true`. To read one cut item whole, read again
+with `--after <its position - 1> --limit 1 --max-chars 50000`.
+
+Keep `nextPosition` from each page. Pass it as `--after` for the next page while
+`hasMore` is true, and later to read only what is new since. Keep reads small:
+a page of activity can be long, and it lands in your context.
+
+`wait` returns when the session's current turn ends, at once if none is running.
+It prints `status`, `lastTurn` (`success`, `error` or `interrupted`) and a
+`position` to read from with `--after`. A message you just sent counts as work
+still to come, so `send` then `wait` waits for the turn your message starts. It
+returns early with the cards in `questions` when a question or permission card
+blocks the session: only a person can answer those. A timeout (`timedOut: true`,
+default 60s, up to 600) leaves the turn running. Your own shell tool may give up
+first, so keep `--timeout` under its limit and call again. A background task the
+agent started can open a new turn later, after `wait` has returned.
+
+Both take `--machine`, and an id held on another machine is found there.
 
 ## Delegated tasks
 
@@ -1036,8 +1069,9 @@ the cure is safe.
 - **The browser is the session's own.** `carbon browser` reaches the tabs of the
   session running it and nothing else; downloads, file pickers and native
   dialogs are out of reach.
-- **No reading transcripts.** You can create, list and message. You cannot read
-  what another session said — ask it to send you a summary instead.
+- **Reading is read-only and main-thread only.** `carbon session read` shows
+  messages and tool activity, not subagents' own work, and cannot answer a card
+  the session is blocked on.
 - **Remote replies need a connection back.** A session on another machine can
   message you if its server can reach yours. Starting a session there does not
   create that reverse connection. See *Working on another machine*.
