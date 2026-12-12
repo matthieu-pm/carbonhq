@@ -1,13 +1,16 @@
 import { supportsAgent } from "@/lib/agentPlatform";
+import { groupProjects, groupFor, lastSelected, preferredPath, rootsAfterSave } from "@/lib/projectMachines";
+import { saveProjectMachines } from "@/lib/saveProjectMachines";
 import { canvasPath, type CanvasFile } from "@/lib/canvasFile";
 import { displayPath, forgetSessionServer, invoke, listen, LOCAL, noteSession, qualify, serverOfPath, serverOfSession, type ServerId } from "@/lib/transport";
-import { mergeFrom, remoteServers, serverConnected, serverName, subscribeServers } from "@/lib/servers";
+import { mergeFrom, remoteServers, serverConnected, serverName, useServers } from "@/lib/servers";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { flushSync } from "react-dom";
 import type { ProjectEdit } from "@/components/sidebar/EditProjectDialog";
 import { restoreAttachments } from "@/hooks/useAttachments";
 import { restoreAnnotations, toInputs, type PendingAnnotation } from "@/hooks/useAnnotations";
 import { appendStreamingText, peekStreamingBlock, retireStreamingBlock, startStreamingBlock, type StreamingBlock } from "@/hooks/useStreamingBlock";
+import { hasPendingTask } from "@/lib/newTaskProject";
 import { useComposerPrefs, type EffortByModel } from "@/hooks/useComposerPrefs";
 import { forgetDocs } from "@/hooks/useDocs";
 import { forgetIssues } from "@/hooks/useIssues";
@@ -233,16 +236,6 @@ export type PaneState = {
   apiRetry?: ApiRetryState | null;
 };
 
-/// The project picked most recently, which is what launch reopens. The list is
-/// in the reader's own order, so that is the newest stamp, not the front.
-/// RFC 3339 compares as a string.
-function lastSelected(list: Project[]): Project | null {
-  return list.reduce<Project | null>(
-    (best, p) => (!best || p.lastSelected > best.lastSelected ? p : best),
-    null,
-  );
-}
-
 // Two events with nothing between them, so whichever came last says whether a
 // compaction is still running. Gated on `busy` for the same reason as the task
 // set: a `started` with no `completed` after it is the shape a killed session
@@ -361,9 +354,15 @@ export function useSessions() {
     // the way `effortByModel` keeps a level for a model not on screen; `fastFor`
     // is what settles what actually goes out.
     const [fastState, setFastState] = useState(() => prefs.fast);
+    const servers = useServers();
     const [projects, setProjects] = useState<Project[]>([]);
     const [projectOrder, setProjectOrder] = useLocalStorage<string[]>(PROJECT_ORDER_KEY, []);
     const orderedProjects = useMemo(() => orderProjects(projects, projectOrder), [projects, projectOrder]);
+    const [recentMachines, setRecentMachines] = useLocalStorage<string[]>("ade.recentProjectMachines", []);
+    const [folderRoots, setFolderRoots] = useLocalStorage<Record<string, string>>("ade.projectFolderRoots", {});
+    const machineProjects = useMemo(() => groupProjects(orderedProjects, recentMachines, folderRoots),
+      [orderedProjects, recentMachines, folderRoots]);
+    const pickedProject = useRef(false);
     const [projectPath, setProjectPath] = useState<string | null>(null);
     // Derived from the selected project, not a preference — refetched on switch
     // and never persisted.
@@ -595,7 +594,7 @@ const handleAttachProject = async (server: ServerId, list: Project[], space: str
     }
   }
   setProjects((prev) => mergeFrom(prev, server, filed, pathOfProject));
-  setProjectPath(attached?.path ?? null);
+  handleSelectProject(attached?.path ?? null);
   return attached?.path;
 };
 
@@ -606,8 +605,17 @@ const handleRemoveProject = async (path: string) => {
   try {
     const left = await invoke<Project[]>("remove_project", { path });
     setProjects((prev) => mergeFrom(prev, serverOfPath(path), left, pathOfProject));
-    // The newest stamp, not the front: the same project a restart would open.
-    if (projectPath === path) setProjectPath(lastSelected(left)?.path ?? null);
+    setRecentMachines((paths) => paths.filter((p) => p !== path));
+    setFolderRoots((roots) => {
+      const next = { ...roots };
+      delete next[path];
+      return next;
+    });
+    if (projectPath === path) {
+      const remaining = groupFor(machineProjects, path)?.machines?.filter((p) => p.path !== path);
+      const next = remaining?.length ? groupProjects(remaining, recentMachines)[0] : lastSelected(left);
+      handleSelectProject(next ? preferredPath(next) : null);
+    }
   } catch (e) {
     setError(String(e));
   }
@@ -619,16 +627,21 @@ const handleRemoveProject = async (path: string) => {
 const updateProject = async (
   path: string,
   edit: ProjectEdit,
+  opened: Project,
 ) => {
-  const server = serverOfPath(path);
-  const before = projects.filter((p) => serverOfPath(p.path) === server).findIndex((p) => p.path === path);
-  const list = await invoke<Project[]>("update_project", { path, ...edit });
-  setProjects((prev) => mergeFrom(prev, server, list, pathOfProject));
-  // `update_project` never reorders, so the project sits where it was.
-  const moved = list[before]?.path;
-  if (!moved || moved === path) return;
-  setProjectOrder((order) => order.map((p) => (p === path ? moved : p)));
-  if (projectPath === path) setProjectPath(moved);
+  const project = machineProjects.find((p) => p.path === path);
+  if (!project) throw Error("This project is no longer attached.");
+  const saved = await saveProjectMachines(project, edit, opened).catch((error) => {
+    for (const member of project.machines ?? [project]) readServer(serverOfPath(member.path));
+    throw error;
+  });
+  const moves = new Map(saved.map((s) => [s.member.path, s.path]));
+  const moved = (path: string) => moves.get(path) ?? path;
+  setProjects((prev) => saved.reduce((list, s) => mergeFrom(list, s.server, s.list, pathOfProject), prev));
+  setProjectOrder((order) => order.map(moved));
+  setRecentMachines((paths) => paths.map(moved));
+  setFolderRoots((roots) => rootsAfterSave(roots, saved));
+  if (projectPath && moved(projectPath) !== projectPath) handleSelectProject(moved(projectPath));
 };
 
 const setProjectAppearance = async (path: string, mark: ProjectMark) => {
@@ -733,6 +746,12 @@ const retagSpace = async (from: string, to: string | null) => {
 // reachable, since a stale pick still sends: the picker draws "Attach project"
 // while `send_msg` runs happily in the project the reader just walked away from.
 const handleSelectProject = (path: string | null) => {
+  pickedProject.current = true;
+  if (path !== projectPath) {
+    setPendingBranch(null);
+    setBranch(null);
+    setBranches(null);
+  }
   setProjectPath(path);
   if (path === null) return;
   // Fire and forget: losing the remembered pick costs one dropdown next launch.
@@ -1168,6 +1187,10 @@ const handleSendMsg = async (
       delivery: delivery ?? null,
     });
 
+    if (isNewSession && !target) {
+      const members = groupFor(machineProjects, cwd)?.machines;
+      setRecentMachines((paths) => [cwd, ...paths.filter((p) => p !== cwd && !members?.some((m) => m.path === p))]);
+    }
     if (isNewSession && isAcp(harness)) rememberAgentOptions(server, harness);
 
     // A turn was already running, so the prompt is held rather than sent. It
@@ -2168,7 +2191,7 @@ useEffect(() => {
   invoke<Project[]>("list_projects")
     .then((list) => {
       setProjects((prev) => mergeFrom(prev, LOCAL, list, pathOfProject));
-      setProjectPath(lastSelected(list)?.path ?? null);
+      if (!pickedProject.current && !hasPendingTask(projectPath)) setProjectPath((path) => path ?? lastSelected(list)?.path ?? null);
     })
     // Without this a failed read leaves the picker silently empty, and the
     // reason only reaches the console.
@@ -2204,29 +2227,55 @@ const readServer = (server: ServerId) => {
       if (removed(server)) return;
       setProjects((prev) => mergeFrom(prev, server, list, pathOfProject));
       // A launch whose first read beat the server to it picked nothing.
-      if (server === LOCAL) setProjectPath((path) => path ?? lastSelected(list)?.path ?? null);
+      if (server === LOCAL && !pickedProject.current) setProjectPath((path) => path ?? lastSelected(list)?.path ?? null);
     })
     .catch(() => {});
 };
 
-// A server taken off the list takes its rows with it; one that is merely
-// unreachable keeps them.
-useEffect(
-  () =>
-    subscribeServers(() => {
-      const listed = new Set(remoteServers().map((s) => s.id));
-      const kept = (path: string) => serverOfPath(path) === LOCAL || listed.has(serverOfPath(path));
-      setProjects((prev) => (prev.every((p) => kept(p.path)) ? prev : prev.filter((p) => kept(p.path))));
-      setSessionIndexItems((prev) => (prev.every((i) => kept(i.cwd)) ? prev : prev.filter((i) => kept(i.cwd))));
-    }),
-  [],
-)
+// Keep sleeping machines available to Wake across launches. Never restore an
+// attachment before the app confirms that its server is still configured.
+const knownServers = useRef(new Set<string>());
+useEffect(() => {
+  const listed = new Set(servers.map((s) => s.id));
+  const added = servers.filter((s) => !knownServers.current.has(s.id));
+  if (!added.length && listed.size === knownServers.current.size) return;
+  const cached = added.flatMap(({ id }) => {
+    const list = readLocalStorage<Project[]>(`ade.machineProjects.${id}`, []);
+    return Array.isArray(list) ? list.filter((p) => typeof p?.path === "string" && serverOfPath(p.path) === id) : [];
+  });
+  for (const id of knownServers.current) {
+    if (!listed.has(id)) writeLocalStorage(`ade.machineProjects.${id}`, []);
+  }
+  knownServers.current = listed;
+  const kept = (path: string) => serverOfPath(path) === LOCAL || listed.has(serverOfPath(path));
+  setProjects((prev) => {
+    const present = new Set(prev.map((p) => serverOfPath(p.path)));
+    return [...prev.filter((p) => kept(p.path)), ...cached.filter((p) => !present.has(serverOfPath(p.path)))];
+  });
+  setSessionIndexItems((prev) => prev.every((i) => kept(i.cwd)) ? prev : prev.filter((i) => kept(i.cwd)));
+}, [servers]);
 
+useEffect(() => {
+  for (const id of knownServers.current) {
+    const list = projects.filter((p) => serverOfPath(p.path) === id);
+    writeLocalStorage(`ade.machineProjects.${id}`, list);
+  }
+}, [projects]);
+
+// A remote list can arrive after the local launch pick. Never retarget a
+// composer that the reader has already set, including a restored draft.
+useEffect(() => {
+  if (pickedProject.current || hasPendingTask(projectPath)) return;
+  const group = projectPath ? groupFor(machineProjects, projectPath) : lastSelected(machineProjects);
+  if (group && preferredPath(group) !== projectPath) setProjectPath(preferredPath(group));
+}, [machineProjects, projectPath]);
+
+const projectOnline = !projectPath || serverConnected(serverOfPath(projectPath));
 // Refetched per project rather than cached: branches change outside the app.
 // The guard matters because switching projects quickly would otherwise let a
 // slower repo's response land on top of the faster one's.
 useEffect(() => {
-  if (!projectPath) {
+  if (!projectPath || !projectOnline) {
     setBranches(null);
     setBranch(null);
     return;
@@ -2255,7 +2304,7 @@ useEffect(() => {
   return () => {
     cancelled = true;
   };
-}, [projectPath])
+}, [projectPath, projectOnline])
 
 useEffect(() => {
   const setupListener = async () => {
@@ -3560,6 +3609,6 @@ const fastNote = useSessionDerived(selectedSessionId, fastNotice);
 
 const contextUsage = useSessionDerived(selectedSessionId, contextUsageOf, similar);
 
-return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, projectPath, branches, branch, useWorktree, busy, backgroundTasks, liveTaskIds, tasksBySession, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
+return {harness, setHarness, sessions, selectedSessionId, selectedSession, newTaskId, sessionIndexItems, statusBySession, askingSessions, asksBySession, archivedShown, archivedRequested: showArchived, setShowArchived, models, refreshModels, reloadModels, seedFxModels, loadingModels, modelId, effort, fast, setFast, fastNote, permissionMode, projects: orderedProjects, machineProjects, projectPath, branches, branch, useWorktree, busy, backgroundTasks, liveTaskIds, tasksBySession, contextUsage, error, setError, handleModelChange, loadModelsFor, setPermissionMode, handleAttachProject, handleSelectProject, handleRemoveProject, updateProject, setProjectAppearance, setProjectPinned, setProjectSpace, moveProject, retagSpace, canAnnounce, handleSelectBranch, refreshBranches, pendingBranch, setPendingBranch, runCheckout, setUseWorktree, handleSendMsg, sendCanvasMessage, canvasModelFor, handleInterrupt, handleStopTask, queuedMessages, handleCancelQueued, handleSteerQueued, handleRespondPermission, handleAnswerQuestions, handleSelectSessionIndexItem, handleNewSession, restoreDraftControls, markSessionUnread, setSessionFlags, forkSession, unlinkIssue, detachSession, deleteSession, removeWorktree, ensureLoaded, setNeighbours, dropNeighbours, setOnScreen, setCrewSeen, setQuietSessions, paneState, indexSide, navGen, activeServer};
 
 }

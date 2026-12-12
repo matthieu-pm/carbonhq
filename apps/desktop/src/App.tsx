@@ -287,6 +287,8 @@ import { useHandoffConfig } from "@/hooks/useHandoffConfig";
 import { buildTranscript, sessionMedia } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 import { draftRuns } from "@/lib/sessionGroups";
+import { groupFor, preferredPath } from "@/lib/projectMachines";
+import { newTaskProject } from "@/lib/newTaskProject";
 import { projectNameOf } from "@/lib/projectFolders";
 
 /// Commits only with its Suspense siblings, so its layout effect says the lazy
@@ -331,6 +333,7 @@ function App() {
     fastNote,
     permissionMode,
     projects,
+    machineProjects,
     projectPath,
     branches,
     branch,
@@ -622,6 +625,7 @@ function App() {
   // stored name with it, and rewriting that from a render would be a write
   // nobody asked for.
   const space = activeSpace(projects, storedSpace, declaredSpaces);
+  const sidebarProjects = useMemo(() => inSpace(machineProjects, space), [machineProjects, space]);
   const spaceProjects = useMemo(() => inSpace(projects, space), [projects, space]);
   const {
     status: updateStatus,
@@ -2121,13 +2125,13 @@ function App() {
     () =>
       sortSessions(
         searchedSessions,
-        projects,
+        sidebarProjects,
         // The same reading the sidebar groups by, and withheld on the same list
         // — the walk has to step the runs the eye is looking at.
         archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
+    [searchedSessions, sidebarProjects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
 
   // Wraps downward only. Falling off the bottom returns to the newest session,
@@ -2154,8 +2158,8 @@ function App() {
   // The drafts view's rows, in the order it draws them.
   const draftRows = useMemo(
     () =>
-      draftRuns(sidebarDrafts, projects).flatMap((run) => run.drafts),
-    [sidebarDrafts, projects],
+      draftRuns(sidebarDrafts, sidebarProjects).flatMap((run) => run.drafts),
+    [sidebarDrafts, sidebarProjects],
   );
   const stepThrough = (units: SessionIndexItem[][], delta: number) => {
     const id = stepTarget(units, delta, selectedSessionId);
@@ -2325,11 +2329,11 @@ function App() {
     () =>
       sessionUnits(
         searchedSessions,
-        projects,
+        sidebarProjects,
         archivedShown ? undefined : { statusBySession, asking: sidebarAsking },
         archivedShown ? [] : spaceGroups,
       ),
-    [searchedSessions, projects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
+    [searchedSessions, sidebarProjects, archivedShown, statusBySession, sidebarAsking, spaceGroups],
   );
   const stepGroup = (delta: number) => stepThrough(units, delta);
 
@@ -2531,9 +2535,11 @@ function App() {
   }, [activeServer, pagesEnabled]);
 
   const showNewTaskComposer = () => setViewTabs((prev) => ({ ...prev, [newTaskId]: "chat" }));
-  const handleNewSession = () => {
+  const handleNewSession = (path?: string) => {
     cancelPendingIssueConversation(newTaskId);
     resetSession();
+    const next = newTaskProject(sidebarProjects, projectPath, selectedSession?.projectPath, path);
+    if (next !== projectPath || path) handleSelectProject(next);
     showNewTaskComposer();
   };
 
@@ -2816,7 +2822,7 @@ function App() {
   /// it affordable.
   useLayoutEffect(() => {
     if (projectPath && !spaceProjects.some((p) => p.path === projectPath)) {
-      handleSelectProject(spaceProjects[0]?.path ?? null);
+      handleSelectProject(sidebarProjects.length ? preferredPath(sidebarProjects[0]) : null);
     }
 
     if (!selectedSessionId) return;
@@ -2830,7 +2836,7 @@ function App() {
     // `handleNewSession` are rebuilt every render, so listing them would run
     // this on every one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, projects, spaceProjects, projectPath, selectedSessionId, selectedSession, sessionIndexItems]);
+  }, [space, projects, spaceProjects, sidebarProjects, projectPath, selectedSessionId, selectedSession, sessionIndexItems]);
 
   /// Leaves the issues page for the empty composer, with the issue tagged in
   /// the draft.
@@ -2964,17 +2970,16 @@ function App() {
   useHotkey(
     "project.next",
     () => {
-      const next =
-        spaceProjects[
-          (spaceProjects.findIndex((p) => p.path === projectPath) + 1) % spaceProjects.length
-        ];
-      if (next) handleSelectProject(next.path);
+      const current = groupFor(sidebarProjects, projectPath);
+      const index = current ? sidebarProjects.indexOf(current) : -1;
+      const next = sidebarProjects[(index + 1) % sidebarProjects.length];
+      if (next) handleSelectProject(preferredPath(next));
     },
     {
       // The chord steps exactly what the picker draws, which under a space is
       // that space's projects — a chord landing on one the menu never offered
       // is a session started somewhere the reader cannot see.
-      enabled: !selectedSessionId && !issuesOpen && spaceProjects.length > 1,
+      enabled: !selectedSessionId && !issuesOpen && sidebarProjects.length > 1,
     },
   );
   // ⌘⇧ rather than plain ⌘: the composer is focused most of the time, where
@@ -3696,7 +3701,7 @@ function App() {
       isNewTask={!shownSession}
       heading={
         <NewTaskHeading
-          projects={spaceProjects}
+          projects={sidebarProjects}
           projectPath={projectPath}
           onSelectProject={handleSelectProject}
           onAttachProject={(server, list) => handleAttachProject(server, list, space)}
@@ -3812,7 +3817,7 @@ function App() {
           loadingModels={loadingModels}
           permissionMode={permissionMode}
           onPermissionModeChange={setPermissionMode}
-          projects={spaceProjects}
+          projects={sidebarProjects}
           projectPath={projectPath}
           onSelectProject={handleSelectProject}
           onAttachProject={(server, list) => handleAttachProject(server, list, space)}
@@ -3852,7 +3857,7 @@ function App() {
       onSearchChange={setSearch}
       searchOpen={searchOpen}
       onSearchOpenChange={setSearchOpen}
-      projects={spaceProjects}
+      projects={sidebarProjects}
       space={space}
       profiles={spaces}
       profileAppearances={profileAppearances}
@@ -3889,10 +3894,7 @@ function App() {
       splitLearned={splitLearned}
       onNewSession={() => goToSession(handleNewSession)}
       onNewSessionInProject={(path) =>
-        goToSession(() => {
-          handleSelectProject(path);
-          handleNewSession();
-        })
+        goToSession(() => handleNewSession(path))
       }
       drafts={sidebarDrafts}
       openDraftId={issuesOpen ? null : openDraftId}

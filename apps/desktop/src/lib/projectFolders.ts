@@ -1,4 +1,5 @@
 import { basename } from "@/lib/format";
+import type { MachineProject } from "@/lib/projectMachines";
 import type { Project } from "@/types/events";
 import { relativePath } from "@/lib/paths";
 
@@ -25,11 +26,11 @@ export function shortFolder(path: string): string {
 /// The project a session's path belongs to: the one holding the deepest
 /// folder that contains it. Matching any folder, not only the primary, is what
 /// keeps a session listed under its project after the primary changes.
-export function projectOf(projects: Project[], path: string): Project | undefined {
-  let best: Project | undefined;
+export function projectOf(projects: MachineProject[], path: string): MachineProject | undefined {
+  let best: MachineProject | undefined;
   let depth = -1;
   for (const project of projects) {
-    for (const folder of projectFolders(project)) {
+    for (const folder of project.lookupFolders ?? projectFolders(project)) {
       if (folder.length > depth && within(path, folder)) {
         best = project;
         depth = folder.length;
