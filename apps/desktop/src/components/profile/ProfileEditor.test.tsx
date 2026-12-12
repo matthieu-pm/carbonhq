@@ -15,6 +15,7 @@ vi.mock("@/lib/transport", async (original) => ({
 }));
 
 vi.mock("@/components/profile/ProfileStats", () => ({ default: () => null }));
+vi.mock("@/hooks/useProfileUsage", () => ({ useProfileUsage: () => ({}) }));
 const PHOTO = "data:image/png;base64,iVBORw0KGgo=";
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -75,7 +76,7 @@ it("keeps a reopened editor and its new draft when an earlier save resolves", as
   let finish!: () => void;
   await act(async () => root.render(<ProfilePage profile={{ name: "Ada", avatar: null }}
     onSave={() => new Promise<void>((done) => { finish = done; })} onClose={() => {}}
-    rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local"
+    rail={null} navigation={null} activity={() => null} fullscreen={false}
   />));
   const open = () => act(async () => button("Edit profile").click());
   const dialog = () => document.body.querySelector("[role=dialog]");
@@ -97,7 +98,7 @@ it("closes the dialog whose save landed", async () => {
   let finish!: () => void;
   await act(async () => root.render(<ProfilePage profile={{ name: "Ada", avatar: null }}
     onSave={() => new Promise<void>((done) => { finish = done; })} onClose={() => {}}
-    rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local"
+    rail={null} navigation={null} activity={() => null} fullscreen={false}
   />));
   const dialog = () => document.body.querySelector("[role=dialog]");
   await act(async () => button("Edit profile").click());
@@ -121,7 +122,7 @@ it("keeps the last of two submissions when the first is still on its way", async
   function Page() {
     const [profile, save] = useOwnerProfile();
     return <ProfilePage profile={profile} onSave={save} onClose={() => {}}
-      rail={null} navigation={null} activity={null} fullscreen={false} server="local" serverName="Local" />;
+      rail={null} navigation={null} activity={() => null} fullscreen={false} />;
   }
   const dialog = () => document.body.querySelector("[role=dialog]");
   const submit = async (name: string) => {
