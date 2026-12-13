@@ -1,23 +1,23 @@
 {
-  "version": "0.33.7",
-  "notes": "### New\n\n- **Set up new worktrees automatically.** Choose files to copy and commands to run in `carbon.json`. Setup runs in the background. Use `carbon session setup --wait` before building or testing.\n- **Watch a pull request from its session.** Run `carbon pr watch` to wake the agent when checks pass or fail, someone reviews or comments, or the branch has a conflict.\n- **Follow another session from the CLI.** Use `carbon session read` to read its transcript and `carbon session wait` to wait for its turn to finish.\n- **Parent sessions can answer a child’s questions.** The parent sees the question and its options. Permission requests still go to you.\n\n### Improved\n\n- **Agents can give a child fewer permissions.** Use `carbon session new --permission-mode plan` for a read-only review. Agents can’t start or steer work with more permissions than they have.\n- **Settings → Servers keeps the machine list in view** while you edit the selected machine.\n- **Worktree and branch controls now share the composer’s “…” menu.** Permission labels are shorter.\n\n### Contributors\n\n@matthieu-pm",
-  "pub_date": "2026-12-12T21:49:18.364Z",
+  "version": "1.0.0",
+  "notes": "### New\n\n- **Carbon for Mac and the CLI are stable.** Both ship as 1.0.0. The Mac app includes the CLI. On a standalone machine, run `carbon update`.\n- **Beta updates are optional.** Everyone starts on stable. Turn on Beta updates in Settings → About to get early builds. Turn it off to wait for the next stable release without downgrading.\n\n### Contributors\n\n@matthieu-pm",
+  "pub_date": "2026-12-13T01:11:15.062Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxnaVNGQWtVdkZDcVhMOUVoSlRWOGxOK3BFaTdKQnp0MmhhK09mRmNzZHJlNjJFQlF4cURadGVEOHJVQ3VodUJITmpKc2xzNXdRYk5rQXBXS24xVHcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTEyMTM3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjcKR0NOZlR4ZVdzNk5rTW1hUzRUNHM4S0k4OXN3NWh0bDJNMndRSVJQMW5qV3VQYUZ4VndYNk95YzB6blBWbXdLT1ZaRWRMZzFMUnp0YlczeDJrUDFWREE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnVuWFBkczdNM0I4ZzdOK29McmhHS0dwNU01Rnk0Ni9FbFZvUlBrajdQQklKeXg4Q3poSjhLN09ETGx1M1J1WXZta1BFUWNZYmJHR25WbCtHUjI2SFFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI0MjU0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApKNE9yZ2dHSVo4RzliMmlraFhmWTBvZG42ZUxuNXpKeDdWK2UxdkNkcG5PbkFRcC9LM0E5QTBnaVNlSTVIbzk0WmZNdzFpd0tua0xDSUJSTVQ5VU1EUT09Cg==",
+      "url": "https://github.com/carbonhq-labs/ade/releases/download/v1.0.0/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxnaVNGQWtVdkZDcVhMOUVoSlRWOGxOK3BFaTdKQnp0MmhhK09mRmNzZHJlNjJFQlF4cURadGVEOHJVQ3VodUJITmpKc2xzNXdRYk5rQXBXS24xVHcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTEyMTM3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjcKR0NOZlR4ZVdzNk5rTW1hUzRUNHM4S0k4OXN3NWh0bDJNMndRSVJQMW5qV3VQYUZ4VndYNk95YzB6blBWbXdLT1ZaRWRMZzFMUnp0YlczeDJrUDFWREE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnVuWFBkczdNM0I4ZzdOK29McmhHS0dwNU01Rnk0Ni9FbFZvUlBrajdQQklKeXg4Q3poSjhLN09ETGx1M1J1WXZta1BFUWNZYmJHR25WbCtHUjI2SFFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI0MjU0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApKNE9yZ2dHSVo4RzliMmlraFhmWTBvZG42ZUxuNXpKeDdWK2UxdkNkcG5PbkFRcC9LM0E5QTBnaVNlSTVIbzk0WmZNdzFpd0tua0xDSUJSTVQ5VU1EUT09Cg==",
+      "url": "https://github.com/carbonhq-labs/ade/releases/download/v1.0.0/Carbon_universal.app.tar.gz"
     },
     "darwin-aarch64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxnaVNGQWtVdkZDcVhMOUVoSlRWOGxOK3BFaTdKQnp0MmhhK09mRmNzZHJlNjJFQlF4cURadGVEOHJVQ3VodUJITmpKc2xzNXdRYk5rQXBXS24xVHcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTEyMTM3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjcKR0NOZlR4ZVdzNk5rTW1hUzRUNHM4S0k4OXN3NWh0bDJNMndRSVJQMW5qV3VQYUZ4VndYNk95YzB6blBWbXdLT1ZaRWRMZzFMUnp0YlczeDJrUDFWREE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnVuWFBkczdNM0I4ZzdOK29McmhHS0dwNU01Rnk0Ni9FbFZvUlBrajdQQklKeXg4Q3poSjhLN09ETGx1M1J1WXZta1BFUWNZYmJHR25WbCtHUjI2SFFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI0MjU0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApKNE9yZ2dHSVo4RzliMmlraFhmWTBvZG42ZUxuNXpKeDdWK2UxdkNkcG5PbkFRcC9LM0E5QTBnaVNlSTVIbzk0WmZNdzFpd0tua0xDSUJSTVQ5VU1EUT09Cg==",
+      "url": "https://github.com/carbonhq-labs/ade/releases/download/v1.0.0/Carbon_universal.app.tar.gz"
     },
     "darwin-x86_64-app": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWmxnaVNGQWtVdkZDcVhMOUVoSlRWOGxOK3BFaTdKQnp0MmhhK09mRmNzZHJlNjJFQlF4cURadGVEOHJVQ3VodUJITmpKc2xzNXdRYk5rQXBXS24xVHcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTEyMTM3CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjowLjMzLjcKR0NOZlR4ZVdzNk5rTW1hUzRUNHM4S0k4OXN3NWh0bDJNMndRSVJQMW5qV3VQYUZ4VndYNk95YzB6blBWbXdLT1ZaRWRMZzFMUnp0YlczeDJrUDFWREE9PQo=",
-      "url": "https://github.com/matthieu-pm/carbonhq/releases/download/v0.33.7/Carbon_universal.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVFFxbHloSUFWWnVuWFBkczdNM0I4ZzdOK29McmhHS0dwNU01Rnk0Ni9FbFZvUlBrajdQQklKeXg4Q3poSjhLN09ETGx1M1J1WXZta1BFUWNZYmJHR25WbCtHUjI2SFFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTI0MjU0CWZpbGU6Q2FyYm9uLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApKNE9yZ2dHSVo4RzliMmlraFhmWTBvZG42ZUxuNXpKeDdWK2UxdkNkcG5PbkFRcC9LM0E5QTBnaVNlSTVIbzk0WmZNdzFpd0tua0xDSUJSTVQ5VU1EUT09Cg==",
+      "url": "https://github.com/carbonhq-labs/ade/releases/download/v1.0.0/Carbon_universal.app.tar.gz"
     }
   }
 }
