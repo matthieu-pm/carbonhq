@@ -174,6 +174,16 @@ export function seededFxModel(
   return usableFxModel(cached, current, picks);
 }
 
+/// Effort levels as the reader knows them, not as the wire spells them.
+export const EFFORT_LABELS: Record<Effort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  ultra: "Ultra",
+  max: "Max",
+};
+
 /// The effort a model will actually run at, given what the reader last picked
 /// for it.
 ///
@@ -217,3 +227,13 @@ export function nextHarness(current: Harness, order: Harness[] = HARNESS_ORDER):
   const i = order.indexOf(current);
   return order[(i + 1) % order.length];
 }
+
+/// The agents' names as Rust's `Harness::label` gives them.
+export const AGENT_NAMES: Record<Harness, string> = {
+  claude_code: "Claude Code",
+  codex: "Codex",
+  pi: "pi",
+  fx: "fx",
+  vibe: "Mistral Vibe",
+  grok: "Grok Build",
+};

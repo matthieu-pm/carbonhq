@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useWorkspacePreview } from "@/components/WorkspacePreview";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useFeatureFlags } from "@/hooks/useFeatureFlags";
 import { ArrowRotateAnticlockwiseOutline18 } from "@/components/icons/nucleo";
 
@@ -40,7 +41,6 @@ import {
   useAnyModsOverride,
   useMods,
 } from "@/lib/digitChords";
-import { HAS_ISLAND } from "@/lib/island";
 import { IS_MAC, IS_WINDOWS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -87,9 +87,9 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
     setRecording(false);
   };
   return (
-    <div className="-mx-2 flex flex-col rounded-md px-2 hover:bg-sidebar-accent/50">
+    <div data-setting={label} className="flex flex-col px-3 py-1 hover:bg-sidebar-accent/50">
       <div className="flex min-h-7 items-center justify-between gap-4">
-        <span className="text-ui text-foreground/70">{label}</span>
+        <span className="text-ui text-foreground">{label}</span>
         <span className="flex items-center gap-0.5">
           {!sameMods(mods, fallback) && (
             <Tooltip>
@@ -187,7 +187,8 @@ function DigitRow({ id, label, slots }: { id: DigitChordId; label: string; slots
 /// default is what clashes. A cross per row was the first shape and read as
 /// noise down a column of keycaps; the recorder already owns "what is this
 /// key", so emptying it lives there, named in its own prompt.
-export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () => void }) {
+export default function ShortcutsSettings({ reveal }: { reveal?: string }) {
+  const preview = useWorkspacePreview();
   const { pagesEnabled } = useFeatureFlags();
   const overrides = useShortcutOverrides();
   const [recording, setRecording] = useState<ShortcutId | null>(null);
@@ -195,19 +196,21 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
   const digitsMoved = useAnyModsOverride();
   const anyOverride = Object.keys(overrides).length > 0 || digitsMoved;
   const [query, setQuery] = useState("");
+  useLayoutEffect(() => { if (reveal) setQuery(""); }, [reveal]);
   const q = query.trim().toLowerCase();
   const matches = (label: string, group: string) =>
     !q || label.toLowerCase().includes(q) || group.toLowerCase().includes(q);
   const shown = SHORTCUT_GROUPS.map((group) => ({
     group,
-    rows: SHORTCUTS.filter((s) => s.group === group && ((s.id !== "spaces.open" && s.id !== "page.new") || pagesEnabled) && matches(s.label, group)),
+    rows: SHORTCUTS.filter((s) => s.group === group && (!preview?.demo || s.id !== "crew.toggle") && ((s.id !== "spaces.open" && s.id !== "page.new") || pagesEnabled) && matches(s.label, group)),
     digits: DIGIT_CHORDS.filter((c) => c.group === group && matches(c.label, group)),
   })).filter((g) => g.rows.length + g.digits.length > 0);
-  const islandShown = HAS_ISLAND && matches("Open Carbon Island", "Carbon Island");
 
   return (
     <div className="flex flex-col gap-5">
       <Input
+        data-setting="Search shortcuts"
+        className="rounded-full px-4"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         // Escape empties the field first; the page's own Escape listener
@@ -222,30 +225,18 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
         aria-label="Search shortcuts"
         spellCheck={false}
       />
-      {islandShown && (
-        <p className="text-ui text-muted-foreground">
-          Carbon Island's open and screenshot keys are under{" "}
-          <button
-            type="button"
-            onClick={onOpenIsland}
-            className="cursor-pointer text-foreground underline-offset-4 hover:underline"
-          >
-            Island
-          </button>
-          .
-        </p>
-      )}
-      {shown.length === 0 && !islandShown && <p className="text-ui text-muted-foreground">No shortcut matches.</p>}
+      {shown.length === 0 && <p className="text-ui text-muted-foreground">No shortcut matches.</p>}
       {shown.map(({ group, rows, digits }) => (
-        <section key={group} className="flex flex-col gap-1.5">
-          <h2 className="text-ui font-medium text-foreground">{group}</h2>
+        <section key={group} data-setting={group} className="settings-section">
+          <h2>{group}</h2>
+          <div className="settings-card settings-list">
           {rows.map(({ id, label }) => (
             // The hovered row takes the sidebar's hover fill, so the eye can
             // follow one label across to its keys. Dimming the rest was tried
             // and flickered as the pointer crossed the gaps between rows.
-            <div key={id} className="-mx-2 flex flex-col rounded-md px-2 hover:bg-sidebar-accent/50">
+            <div key={id} data-setting={label} className="flex flex-col px-3 py-1 hover:bg-sidebar-accent/50">
               <div className="flex min-h-7 items-center justify-between gap-4">
-                <span className="text-ui text-foreground/70">{label}</span>
+                <span className="text-ui text-foreground">{label}</span>
                 <span className="flex items-center gap-0.5">
                   {id in overrides && (
                     <Tooltip>
@@ -337,6 +328,7 @@ export default function ShortcutsSettings({ onOpenIsland }: { onOpenIsland: () =
           {digits.map((c) => (
             <DigitRow key={c.id} id={c.id} label={c.label} slots={c.slots} />
           ))}
+          </div>
         </section>
       ))}
       {anyOverride && (

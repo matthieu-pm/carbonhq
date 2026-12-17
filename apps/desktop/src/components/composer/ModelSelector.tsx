@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Sliders } from "lucide-react";
-import AgentIcon, { ProviderIcon } from "@/components/AgentIcon";
+import AgentIcon, { ModelIcon, ProviderIcon } from "@/components/AgentIcon";
 import ModelLibraryDialog from "@/components/composer/ModelLibraryDialog";
 import { useAgentAvailability } from "@/hooks/useAgentAvailability";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
@@ -35,19 +35,11 @@ import {
 import { invoke, type ServerId } from "@/lib/transport";
 import { fastRetired, offersFast } from "@/lib/fastMode";
 import { lockedMidTurn } from "@/lib/liveControls";
-import { FX_PROVIDERS, isUnsetModel } from "@/lib/model";
+import { EFFORT_LABELS, FX_PROVIDERS, isUnsetModel } from "@/lib/model";
 import { useEnabledAgents } from "@/hooks/useEnabledAgents";
 import { isAcp, acpLabel } from "@/lib/acpAgents";
 import type { Effort, Harness, Model, ModelId } from "@/types/events";
 
-const EFFORT_LABELS: Record<Effort, string> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "Extra High",
-  ultra: "Ultra",
-  max: "Max",
-};
 
 /// Named as the reader knows them, not as the wire spells them. The label is
 /// the screen reader's alone — the row is marks, since two of them side by side
@@ -201,6 +193,8 @@ export default function ModelSelector({
   onFastChange,
   fastNote,
   isNewSession,
+  allowHandoff = false,
+  switchingTo,
   busy,
   onChange,
   onRefreshModels,
@@ -223,10 +217,8 @@ export default function ModelSelector({
   /// The harness's own sentence about fast mode on the newest turn, drawn under
   /// the row. Never reconciled into `fast` above — see `fastNotice`.
   fastNote: string | null;
-  /// The agent is the child process, so it is fixed once a session exists. The
-  /// row of icons goes with it; the trigger's own mark stays, since naming the
-  /// agent a session runs is worth a glyph whether or not it can change. fx's
-  /// fast mode is settled the same way, so its row goes too.
+  allowHandoff?: boolean;
+  switchingTo?: Harness;
   isNewSession: boolean;
   /// Whether this session's turn is in flight. The provider switch waits on it,
   /// since it moves the child the moment it is clicked; model, effort and fast
@@ -327,8 +319,9 @@ export default function ModelSelector({
 
   const selected = models.find((m) => m.id === modelId) ?? null;
   const enabledAgents = useEnabledAgents(server);
+  const showAgents = isNewSession || allowHandoff;
   const agents = enabledAgents.map((id) => ({ id, label: AGENT_LABELS[id] ?? acpLabel(id, server) }));
-  const activeAgent = agents.findIndex((a) => a.id === harness);
+  const activeAgent = agents.findIndex((a) => a.id === (switchingTo ?? harness));
   // fx lists one provider at a time, so every row shares its provider — the
   // active one, which is what the segmented control marks. A pending switch
   // wins so the thumb moves at once; `undefined` before the first read, or when
@@ -353,7 +346,7 @@ export default function ModelSelector({
     const t = setTimeout(() => setSwitchStalled(true), 200);
     return () => clearTimeout(t);
   }, [awaitingProvider]);
-  const blanked = awaitingProvider && switchStalled;
+  const blanked = !!switchingTo || (awaitingProvider && switchStalled);
   const shown = blanked ? [] : listed;
   // `null` until the first read lands, which is why the mark is drawn from an
   // explicit `!a.available` rather than from "not found in the list": an
@@ -404,6 +397,13 @@ export default function ModelSelector({
   const effortLocked = lockedMidTurn(harness, "effort", busy);
   const fastLocked = lockedMidTurn(harness, "fast", busy);
 
+  const modelLabel = (model: Model) => (
+    <>
+      <span aria-hidden className="shrink-0"><ModelIcon harness={harness} provider={model.provider} server={server} /></span>
+      <span className="min-w-0 truncate">{model.label}</span>
+    </>
+  );
+
   const modelRow = (model: Model) =>
     model.efforts.length ? (
       // One row: hover opens the effort submenu (Radix's own behaviour), click
@@ -430,7 +430,7 @@ export default function ModelSelector({
               at all — a flex item's floor is its content otherwise — and the
               effort beside it keeps its width, being the shorter word and the
               one a reader is comparing down the column. */}
-          <span className="min-w-0 truncate">{model.label}</span>
+          {modelLabel(model)}
           {rowEffort(model) && (
             <span className="shrink-0 text-muted-foreground/60">
               {EFFORT_LABELS[rowEffort(model)!]}
@@ -470,10 +470,10 @@ export default function ModelSelector({
       // No submenu and no chevron for a model with no effort levels.
       <DropdownMenuItem
         key={model.id}
-        className="text-ui"
+        className="gap-1 text-ui"
         onSelect={() => onChange(model.id, null)}
       >
-        <span className="min-w-0 truncate">{model.label}</span>
+        {modelLabel(model)}
         {model.id === modelId && <Check className="ml-auto size-3.5 shrink-0" />}
       </DropdownMenuItem>
     );
@@ -491,6 +491,7 @@ export default function ModelSelector({
               size="sm"
               // `aria-disabled`, never `disabled`: a disabled button opens no
               // tooltip, and the tooltip is where the reason lives.
+              data-composer-model
               aria-disabled={modelLocked}
               className="gap-1 px-1.5 text-ui text-muted-foreground aria-disabled:opacity-50"
             >
@@ -556,7 +557,7 @@ export default function ModelSelector({
             models is one visit rather than two. `mb-1` is the whole separation
             from the list below: a rule there drew a box round a control that is
             already a different shape. */}
-        {(isNewSession || harness === "fx") && (
+        {(showAgents || harness === "fx") && (
           <div className="mb-1 flex items-center gap-1 rounded-md bg-surface-well p-1">
             {/* The one moving part. A thumb under the marks, placed by index,
                 so switching reads as the selection sliding across rather than
@@ -567,7 +568,7 @@ export default function ModelSelector({
                 come up *past* the surface the menu is drawn at, out of the well
                 the track cuts. `--accent` is a white veil on glass, which over
                 a scrim is a few percent of light and read as nothing. */}
-            {isNewSession && (
+            {showAgents && (
               <div role="radiogroup" aria-label="Agent" className="relative flex items-center">
                 <span
                   aria-hidden
@@ -588,15 +589,16 @@ export default function ModelSelector({
                       key={agent.id}
                       type="button"
                       role="radio"
-                      aria-checked={agent.id === harness}
+                      aria-checked={agent.id === (switchingTo ?? harness)}
                       aria-label={
                         missing ? `${agent.label} (not installed)` : agent.label
                       }
+                      disabled={!isNewSession && (busy || missing || !!switchingTo)}
                       onClick={() => onHarnessChange(agent.id)}
-                      className="relative flex size-6 items-center justify-center rounded-sm opacity-55 transition-opacity hover:opacity-100 aria-checked:opacity-100"
+                      className="relative flex size-6 items-center justify-center rounded-sm opacity-55 transition-opacity hover:opacity-100 aria-checked:opacity-100 disabled:opacity-30"
                     >
                       <AgentIcon harness={agent.id} server={server} brand className="size-3.5" />
-                      {/* Marked, not disabled. Disabling leaves nowhere to say
+                      {/* On New Task, marked, not disabled. Disabling leaves nowhere to say
                           why — a tooltip is the only slot left, and the cure is
                           two lines and two buttons. Picking it is what draws the
                           notice under the composer, so the mark is an invitation
@@ -622,7 +624,7 @@ export default function ModelSelector({
                 as two rows of chrome above a list of three models. The hint is
                 lost from sight here and nowhere else — ⌘⇧A still cycles. Not
                 creation-time — see [ProviderRow]. */}
-            {harness === "fx" ? (
+            {harness === "fx" && !switchingTo ? (
               <ProviderRow
                 providers={FX_PROVIDERS}
                 active={activeProvider}
@@ -637,7 +639,7 @@ export default function ModelSelector({
             ) : (
               /* Inside the track, in the width the marks leave: a hint you have
                  to hover to find is one nobody finds. */
-              <ShortcutKeys ids={["harness.next"]} className="ml-auto pr-0.5" />
+              isNewSession && <ShortcutKeys ids={["harness.next"]} className="ml-auto pr-0.5" />
             )}
           </div>
         )}
@@ -666,7 +668,7 @@ export default function ModelSelector({
             select, and one would take arrow focus. */}
         {shown.length === 0 && (
           <p className="px-2 py-1.5 text-ui text-muted-foreground">
-            {loadingModels || blanked
+            {switchingTo ? "Switching agent…" : loadingModels || blanked
               ? "Loading models…"
               : models.length === 0
                 ? (isAcp(harness) ? "Agent settings appear beside this picker when available" : "No models available")
@@ -680,11 +682,10 @@ export default function ModelSelector({
             A real switch and not a check: every other row here is a *pick* out
             of a set, where this is one thing on or off, and a tick that appears
             and disappears says that in half the space and none of the clarity.
-            No glyph either — the rows above carry none, and one here would make
-            this look like a model with a mark rather than a control. Drawn only
+            Drawn only
             where the harness *and* the model have one, so it is never a control
             that acks and changes nothing. */}
-        {offersFast(harness, selected) && (
+        {!switchingTo && offersFast(harness, selected) && (
           <>
             <DropdownMenuItem
               className="cursor-pointer text-ui"
@@ -729,12 +730,9 @@ export default function ModelSelector({
           </p>
         )}
 
-        {/* No rule above it. The row is already a different shape to the models
-            over it — muted, and the one thing in the menu carrying a glyph — so
-            a line there drew a box round the difference rather than making it. */}
         <DropdownMenuItem
           className="cursor-pointer gap-2 text-ui text-muted-foreground"
-          disabled={isAcp(harness)}
+          disabled={isAcp(harness) || !!switchingTo}
           onSelect={() => setLibraryOpen(true)}
         >
           <Sliders className="size-3.5" />
@@ -753,6 +751,7 @@ export default function ModelSelector({
           if (!next) setOpen(true);
         }}
         models={models}
+        renderModelLabel={modelLabel}
         starred={starred}
         onStarredChange={setStarred}
         onRefresh={onRefreshModels}

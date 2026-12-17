@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Laptop, Server, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { serverName } from "@/lib/servers";
-import { displayPath, invoke, LOCAL, serverOfPath } from "@/lib/transport";
+import { invoke, LOCAL, readablePath, serverOfPath } from "@/lib/transport";
 import { shortFolder } from "@/lib/projectFolders";
 import { canStartOn, offlineReason, pickerNote } from "@/lib/wake";
 import type { ServerInfo } from "@/types/events";
@@ -25,7 +25,7 @@ export function describeMachine(path: string, servers: ServerInfo[]): Machine {
   const server = servers.find((s) => s.id === id);
   const wakeable = !local && server?.status !== "connected" && canStartOn(server);
   return {
-    path, label: shortFolder(displayPath(path)), name: serverName(id), icon: local ? Laptop : Server,
+    path, label: shortFolder(readablePath(path)), name: serverName(id), icon: local ? Laptop : Server,
     disabled: !local && server?.status !== "connected",
     note: local || wakeable ? null : pickerNote(server),
     reason: local ? null : offlineReason(server),
@@ -50,7 +50,7 @@ export function MachineAction({ machine }: { machine: Machine }) {
           catch (e) { setError(String(e)); }
           finally { setBusy(false); }
         }}
-        className="h-[26px] min-w-14 rounded-full bg-card transition-[background-color,scale] duration-150 ease-out active:not-aria-[haspopup]:translate-y-0 motion-safe:active:scale-[0.96]">
+        className="h-[26px] min-w-14 rounded-full bg-card transition-colors duration-150 ease-out active:not-aria-[haspopup]:translate-y-0">
         {waking ? "Waking…" : "Wake"}
       </Button>
       {error && !machine.reason && <span role="alert" className="basis-full px-2 text-xs break-words text-destructive">{error}</span>}

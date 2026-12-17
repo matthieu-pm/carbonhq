@@ -1,9 +1,11 @@
+import { useWorkspacePreview } from "@/components/WorkspacePreview";
+import { useTaskPreferences } from "@/lib/taskPreferences";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import AtomAvatar from "@/components/atoms/AtomAvatar";
 import type { AtomPresence } from "@/components/atoms/types";
 import { CircleDot } from "lucide-react";
 
-import { FilesGlyph18, House3Glyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
+import { FilesGlyph18, House3Glyph18, MsgSmileGlyph18, PenNib2Glyph18, QuickTimerGlyph18 } from "@/components/icons/nucleo";
 
 import ShortcutKeys from "@/components/ShortcutKeys";
 import { Button } from "@/components/ui/button";
@@ -71,6 +73,8 @@ export default function Rail({
   /// App-wide controls pinned to the foot.
   footer: ReactNode;
 }) {
+  const preview = useWorkspacePreview();
+  const { hiddenPages } = useTaskPreferences();
   const hover = (place: RailPlace) => onHover && ((over: boolean) => onHover(place, over));
   return (
     <nav
@@ -87,25 +91,25 @@ export default function Rail({
       >
         <House3Glyph18 />
       </RailButton>
-      {onAtoms && (
-        <RailButton label="Atoms" shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
-          <AtomAvatar look="carbon-blue" presence={atomsPresence} size={24} railIcon />
+      {onAtoms && !hiddenPages.includes("Atoms") && (
+        <RailButton label={preview ? "Board" : "Atoms"} shortcut="atoms.open" current={place === "atoms"} onClick={onAtoms} dot={atomsNeedYou}>
+          {preview ? <MsgSmileGlyph18 /> : <AtomAvatar look="carbon-blue" presence={atomsPresence} size={24} railIcon />}
         </RailButton>
       )}
-      {spaces && (
+      {spaces && !hiddenPages.includes("Spaces") && (
         <RailButton label="Spaces" shortcut="spaces.open" current={place === "spaces"} onClick={onSpaces} onHover={hover("spaces")}>
           <FilesGlyph18 />
         </RailButton>
       )}
-      {onAutomations && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
+      {onAutomations && !hiddenPages.includes("Automations") && <RailButton label="Automations" shortcut="automations.open" current={place === "automations"} onClick={onAutomations}>
         <QuickTimerGlyph18 />
       </RailButton>}
-      <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
+      {!hiddenPages.includes("Design") && <RailButton label="Design" shortcut="design.open" current={place === "design"} onClick={onDesign} onHover={hover("design")}>
         <PenNib2Glyph18 />
-      </RailButton>
-      <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
+      </RailButton>}
+      {!hiddenPages.includes("Issues") && <RailButton label="Issues" shortcut="issues.open" current={place === "issues"} onClick={onIssues} onHover={hover("issues")}>
         <CircleDot />
-      </RailButton>
+      </RailButton>}
       <div className="flex-1" />
       <div className="flex flex-col items-center gap-1">{footer}</div>
     </nav>

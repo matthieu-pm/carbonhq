@@ -400,6 +400,7 @@ export function CanvasLibrary({
             <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
               <h1 className="truncate text-xl font-medium">{title}</h1>
               <div className="flex flex-wrap items-center gap-2">
+
                 {!archived && (
                   <>
                     <Button size="sm" disabled={library.busy} onClick={() => create("create")}>
@@ -539,6 +540,7 @@ export function CanvasLibrary({
                         setRenaming(pendingRename.current);
                         pendingRename.current = null;
                       }}>
+
                       {!archived && (
                         <DropdownMenuItem
                           className="text-ui"

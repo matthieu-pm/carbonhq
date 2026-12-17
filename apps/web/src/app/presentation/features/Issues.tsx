@@ -24,7 +24,7 @@ const ISSUES: Issue[] = [
   { id: "CBN-397", title: "Paste images into the composer", state: "started", priority: 2, source: "linear",
     labels: [["Composer", "#4cb782"], ["Feature", "#bb87fc"]], date: "Dec 8", mine: true,
     body: "A pasted image should attach the way a dropped one does, with a thumbnail and a remove button." },
-  { id: "matthieu-pm/carbonhq#391", title: "Docs 404 after the last deploy", state: "started", priority: 2, source: "github",
+  { id: "carbonhq-labs/ade#391", title: "Docs 404 after the last deploy", state: "started", priority: 2, source: "github",
     labels: [["docs", "#4ea7fc"]], date: "Dec 8", mine: false,
     body: "carbonhq.sh/docs/getting-started answers 404 since the rewrite moved. The Cloudflare copy serves it fine." },
   { id: "CBN-418", title: "Remember the last project per profile", state: "unstarted", priority: 2, source: "linear",
@@ -103,7 +103,7 @@ export function IssuesFeature({ onNavigate }: { onNavigate: Navigate }) {
       }
       panelWidth={420}
       panelBar={<>
-        <ItemTab icon={open.source === "github" ? <GitHubGlyph className="size-3.5 shrink-0" /> : <LinearGlyph className="size-3.5 shrink-0" />} label={open.id.replace("matthieu-pm/carbonhq", "")} active fixed />
+        <ItemTab icon={open.source === "github" ? <GitHubGlyph className="size-3.5 shrink-0" /> : <LinearGlyph className="size-3.5 shrink-0" />} label={open.id.replace("carbonhq-labs/ade", "")} active fixed />
       </>}
       panel={
         <aside aria-label="Opened issue" className="flex w-[420px] flex-col gap-4 overflow-hidden p-4 text-ui">
@@ -119,7 +119,7 @@ export function IssuesFeature({ onNavigate }: { onNavigate: Navigate }) {
           <p className="leading-relaxed text-foreground/85">{open.body}</p>
           {started.includes(open.id) ? (
             <div className="rounded-xl border border-border bg-composer px-3 py-2.5 text-muted-foreground">
-              <span className="mr-1.5 rounded bg-accent-mention/15 px-1 text-accent-mention">#{open.id.replace("matthieu-pm/carbonhq", "")}</span>
+              <span className="mr-1.5 rounded bg-accent-mention/15 px-1 text-accent-mention">#{open.id.replace("carbonhq-labs/ade", "")}</span>
               Pick a project and send to start the task.
             </div>
           ) : (

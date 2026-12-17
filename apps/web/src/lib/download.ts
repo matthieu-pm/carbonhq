@@ -1,11 +1,11 @@
-import { REPO } from "@/lib/links";
+const REPO = "https://github.com/carbonhq-labs/cloud-ade";
 
-const STABLE_MANIFEST = "https://matthieu-pm.github.io/carbonhq/stable.json";
-export const MACOS_BETA = `${REPO}/releases/download/v0.33.7/Carbon_0.33.7_universal.dmg`;
+const STABLE_MANIFEST = "https://carbonhq-labs.github.io/cloud-ade/stable.json";
+const MACOS_FALLBACK = `${REPO}/releases/download/v0.1.1/Carbon_0.1.1_universal.dmg`;
 
-/// Offer the published beta until a stable desktop installer is available.
+/// Keep a known stable installer available if Pages or GitHub is unreachable.
 export async function macosDownload(): Promise<string> {
-  return (await stableDownload()) ?? MACOS_BETA;
+  return (await stableDownload()) ?? MACOS_FALLBACK;
 }
 
 /// The stable manifest selects the desktop release independently of CLI tags.

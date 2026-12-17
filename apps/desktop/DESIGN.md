@@ -223,9 +223,9 @@ Hover delay symmetric (150ms): keep cursor merely passing through from popping r
 
 ## New task home
 
-**The new task page is a home: headline, composer, then five cards.** A bare composer in an empty window said nothing about what was going on. The cards are Activity, Recent sessions, Usage, Pull requests and This week ([HomeCards](src/components/home/HomeCards.tsx)). **They draw with no sessions in scope too, each in its empty state.** Hiding them was the first version, on the reasoning that five empty cards under a first prompt are chrome about work that has not happened. It read as the page breaking instead: switch to an empty profile or filter to an empty project and the home turned back into a bare composer, with nothing saying why.
+**Workspace is the main new-task composer.** [WorkspaceBar](src/components/composer/WorkspaceBar.tsx) puts the project, machine, checkout and branch above the prompt. Choosing an existing worktree keeps its branch in place. “Ask Carbon to set up” adds an editable prompt for `carbon.json`. Activity opens the [home cards](src/components/home/HomeCards.tsx) below the composer.
 
-**The headline asks where the task will run: Carbon's mark over "What should we build in <project>?"** ([NewTaskHeading](src/components/home/NewTaskHeading.tsx)). The project's name opens the composer's own project menu, so the place a task lands is named and changed where the eye starts. The "Carbon" wordmark stood there first and said nothing the window's title did not. With no project the question has nothing to name, so it reads "Build what's next".
+**A monochrome halftone fades from the top of the new-task page.** [WorkspaceBackdrop](src/components/home/WorkspaceBackdrop.tsx) draws dots in the theme foreground. Their sizes change slowly and stay fixed with reduced motion.
 
 **Every figure is one the app already holds.** Session index, the sidebar's PR marks, subscription usage. So what is absent is absent on purpose: no lines changed, no merged-PR count, since neither is recorded anywhere and a number guessed from partial marks is worse than no number.
 
@@ -235,7 +235,7 @@ Hover delay symmetric (150ms): keep cursor merely passing through from popping r
 
 **The composer is the narrower block, the grid the wider one.** `max-w-3xl` over `max-w-5xl`, both centred. Same width read as one tall form; the step in is what makes the composer the page's subject and the cards its footnotes. The grid is a container query, not a media query: sidebar and panel both take width from the column, and the window knows about neither.
 
-**The new-task composer takes the cards' surface: `--card`, `--hairline`, `--shadow-card`.** It shipped on `--composer` first, the float veil and blur it wears in a session, on the reading that it is the one thing floating on the page. It is not: nothing scrolls under it here, so it sits *in* the page as the cards do, and one float veil above five card veils read as a sixth card in the wrong colour. The session composer keeps `--composer`, where a transcript does pass under it.
+**Workspace uses a rounded card and pill-shaped menu rows.** The card mixes `--surface-card` with `--background` and uses `--shadow-surface`. Menu labels use `--text-ui` (13px by default) in 27px rows. Session and floating composers keep their own layout.
 
 **The heatmap is `--primary` at four strengths, not green.** `--accent-add` means added line, open PR, unread session; a contribution-graph green would be a fourth meaning. Primary is near-white on dark palettes and the palette's own mark on Default light, so the map follows the theme. Empty days are `foreground/7`, days after today are not drawn. Levels are against the busiest day *shown*, so one large day does not flatten a quiet half-year into a single shade more than it has to.
 
@@ -295,15 +295,15 @@ Card name its subject — it and `worktree-failed` the only two that do — brea
 
 **Settings keeps the rail and toolbar.** The profile avatar at the rail's foot opens Profile and Settings, and marks either page as current. The Settings section list sits inside the sheet on the task sidebar's half-frame scrim. Both pages use `WindowToolbar` for traffic-light clearance, height and drag behaviour. Back and Forward include the profile and each Settings section. Escape returns to the page underneath. Navigation shortcuts stay live and session controls are suspended.
 
-**Row = label and reason left, control right** (`SettingRow`), **except where control wider than a switch — then it go under label, full width** (`stacked`). Beside-the-label take its width out of description, which then wrap to three ragged line and leave orphan, and dialog read as set of row that don't fit rather than list of setting. Under = also where picker want to be: option ranged along one edge, not pushed against far one. Description **not optional except where control show answer instead of telling it** — see theme row below; everywhere else it where "why is this off by default" live, and row with bare label make reader guess.
+**Search sits above the section list.** It matches page titles, groups of controls and individual setting names, including shortcuts. Typing leaves the open page in place. Enter opens the first result and arrow keys move through the list. Escape clears a query before leaving Settings. Keep the search entries in `SettingsNavigation` in sync with labels and `data-setting` targets.
 
-**Page, not dialog, and content capped at 40rem, left-aligned.** Settings take whole window — list where sidebar stand, group filling rest — because every dialog width it tried was argument about prose measure. Cap keep that measure on wide window. Setting that cannot apply on this platform **disabled, not hidden**: row that vanish read as setting app forgot, and sentence under it = only place reason can be said.
+**Center the page within the available space.** Cap the column at 46rem. Align the title and group headings with the labels inside each card. Use space between groups and hairlines between related rows.
+
+**Keep the control beside its label and explanation** (`SettingRow`). Use `stacked` for wide pickers. At narrower widths, move wide controls below the label. When a setting is unavailable, keep the row visible and explain why.
 
 **Switch one rung up from composer's own toggle** — `h-4 w-7` against its `h-3 w-5`. There track sit inside toolbar button among other 12px chrome; here it thing being pressed and have to take click on own.
 
 **Copy say what it for and what it never touch, and stop.** Analytics row = two sentence, no itemised field list. Naming every field read as something to be wary of; "analytics" alone read as behavioural tracking. Second sentence — conversation and activity never collected — carry row.
-
-**Group heading arrive with second group, not before.** One heading over only group there was = label for dialog, which `DialogTitle` already is. Separated by **space, not rules**, for reason PR panel's own sections are.
 
 **Theme picked by looking at it, not by reading label.** Swatch draw theme's own backdrop — gradient and all — because each swatch carry `data-theme`/`data-mode` itself, so palette blocks match it exactly as they match `<html>`. Follow that swatch cannot drift from theme it stand for, which table of colours in TSX could and eventually would. Square, so it read as sample of colour rather than as picture of window.
 

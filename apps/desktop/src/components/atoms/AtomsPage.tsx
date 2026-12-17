@@ -1,5 +1,6 @@
+import { useWorkspacePreview } from "@/components/WorkspacePreview";
 import { FILE_MANAGER } from "@/lib/platform";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { FolderOpen, Plus, Search, Star, X } from "lucide-react";
 
@@ -12,9 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { AgentEvent, Harness, SessionStatus } from "@/types/events";
-import { AtomConversation } from "@/components/atoms/AtomConversation";
+import { AtomConversation, useAtomConversation } from "@/components/atoms/AtomConversation";
 import { stripTasks } from "@/lib/atomAsks";
-import type { MessageReaction } from "@/lib/messageReactions";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ArrowDownOutline18, ArrowUpOutline18, StarGlyph18, StarOutline18 } from "@/components/icons/nucleo";
@@ -94,14 +94,17 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, b
   boardBody?: ReactNode;
   boardActive?: boolean;
 }) {
+  const workspace = useWorkspacePreview();
+  const preview = workspace && (workspace.demo || boardActive);
   const { inventory, error, selectedId } = props;
   const selected = rosterOf(props).find((row) => row.atom.id === selectedId);
   const [creating, setCreating] = useState(false);
   return (
-    <main aria-label="Atoms" className="flex min-w-0 flex-1">
+    <main aria-label={preview ? "Board" : "Atoms"} className="flex min-w-0 flex-1">
       <SlidingSidebar open={!props.sidebarCollapsed} ready>
         <SidebarFrame>
-          <AtomList {...props} currentId={props.boardCurrentAtomId ?? selectedId} active={active} />
+          {preview ? <BoardList>{props.boardSections}</BoardList> :
+            <AtomList {...props} currentId={props.boardCurrentAtomId ?? selectedId} active={active} />}
         </SidebarFrame>
       </SlidingSidebar>
       <div className="content-backdrop relative flex min-w-0 flex-1 flex-col">
@@ -133,6 +136,14 @@ export default function AtomsPage({ active = true, fullView = false, mainHost, b
       )}
     </main>
   );
+}
+
+function BoardList({ children }: { children: ReactNode }) {
+  const { style, handle } = useSidebarResize({ reserveChatSpace: true });
+  return <nav aria-label="Board" className="relative flex shrink-0 flex-col" style={style}>
+    <div className="min-h-0 overflow-y-auto px-2">{children}</div>
+    {handle}
+  </nav>;
 }
 
 /// The Atoms list with its search and New Atom. On the page's own sidebar for
@@ -303,6 +314,7 @@ export function AtomList({ active = true, ...props }: AtomsPageProps & {
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {folderError && <p role="alert" className="px-2 py-2 text-ui text-destructive">{folderError}</p>}
         {props.boardSections}
+
         {(pinned.length > 0 || (drag && !drag.atom.favorite)) && (
           <ul aria-label="Favorite Atoms" className={cn("atom-favorites", !pinned.length && "atom-zone-empty")} {...zone(true)}>
             {pinned.map(row => entry(row, true))}
@@ -367,11 +379,7 @@ function titleIfTruncated(event: React.PointerEvent<HTMLElement>) {
 function AtomView({ atom, act, childTasks: tasks, presence, visible, suspended, ...props }: AtomsPageProps & {
   atom: Atom; childTasks: AtomTask[]; presence: AtomPresence; visible: boolean; suspended: boolean;
 }) {
-  const editor = useRef<HTMLDivElement>(null);
-  const { id, sessionId, look, reactions } = atom;
-  const react = useCallback((messageId: string, emoji: MessageReaction, on: boolean) =>
-    act<void>("atom_react", { id, sessionId, messageId, emoji, on }), [act, id, sessionId]);
-  const conversation = useMemo(() => ({ editor, sessionId, look, presence, reactions, react }), [sessionId, look, presence, reactions, react]);
+  const conversation = useAtomConversation(atom, presence, act);
   // A task whose every wait is a card in the chat needs no row here. One still
   // waiting on something else — a secret request, or a card in a session the
   // task started, which stays with the task — keeps its row beside its card.

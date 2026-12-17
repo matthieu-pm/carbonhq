@@ -49,6 +49,7 @@ export default function AttachProjectDialog({
   open,
   onClose,
   initialServer,
+  localOnly = false,
   linkTo,
   projects,
   onAttached,
@@ -58,12 +59,13 @@ export default function AttachProjectDialog({
   /// The server the picker is showing, which is where the reader most likely
   /// means to attach.
   initialServer: ServerId;
+  localOnly?: boolean;
   linkTo?: MachineProject | null;
   projects: Project[];
   /// Every route ends in the list `add_project` answers for `server`.
   onAttached: (server: ServerId, list: Project[]) => void;
 }) {
-  const remotes = useServers().filter((s) => s.status === "connected");
+  const remotes = useServers().filter((s) => !localOnly && s.status === "connected");
   const choices = [LOCAL, ...remotes.map((s) => s.id)].filter((id) =>
     !linkTo || !machinesOf(linkTo).some((p) => serverOfPath(p.path) === id),
   );
@@ -150,7 +152,7 @@ export default function AttachProjectDialog({
     setBusy(true);
     setFailure(null);
     try {
-      const list = linkTo ? await linkProjectMachine(linkTo, server, run) : await run();
+      const list = linkTo ? await linkProjectMachine(linkTo, server, run, projects) : await run();
       onAttached(server, list);
       onClose();
     } catch (e) {
@@ -176,6 +178,11 @@ export default function AttachProjectDialog({
     e?.stopPropagation();
     if (typing && path.trim().startsWith("carbon://")) return setFailure("Enter a folder path on the selected machine.");
     if (cloning || !ready) return;
+    if (typing && /^https:\/\/github\.com\//i.test(path.trim())) {
+      const slug = path.trim().slice(19).replace(/\.git$/, "");
+      if (!/^[\w-]+\/[\w.-]+$/.test(slug)) return setFailure("Use a GitHub repository URL.");
+      return attach(() => invoke<Project[]>("clone_github_repo", { slug }, server));
+    }
     if (typing) return attach(() => invoke<Project[]>("add_project", { path: path.trim() }, server));
     if (!repo) return;
     if (repo.path) return attach(() => invoke<Project[]>("add_project", { path: repo.path }));
@@ -236,7 +243,7 @@ export default function AttachProjectDialog({
             )}
           </div>
           <DialogDescription>
-            Pick a GitHub repository to clone into <code>~/carbon</code>, or a folder already on {where}.
+            Choose a repository or folder on {where}. Enter a path or a GitHub URL to add it directly.
             {linkTo && " The same relative source folders must exist on this machine."}
           </DialogDescription>
         </DialogHeader>
@@ -309,7 +316,7 @@ export default function AttachProjectDialog({
             <Input
               value={path}
               onChange={(e) => setPath(e.target.value)}
-              placeholder={server === LOCAL ? "~/code/project" : `A folder on ${where}, like ~/code/project`}
+              placeholder={server === LOCAL ? "~/code/project or GitHub URL" : `A folder on ${where}, like ~/code/project`}
               aria-label={`Folder on ${where}`}
               disabled={busy || !!cloning}
               className="mr-1 flex-1 text-ui md:text-ui"

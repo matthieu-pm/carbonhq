@@ -150,10 +150,7 @@ fn hold(queue: &mut Vec<QueuedMessage>, message: QueuedMessage) {
     queue.insert(at, message);
 }
 
-/// Tells every client what a session still holds. `send_msg` answers only the
-/// sender, so without this a prompt queued from the island or `carbon session
-/// send` showed nowhere until its flush. Emitted under the lock, so two
-/// changes racing each other can never arrive in the wrong order.
+/// Only the sender receives the send reply. Publish under the queue lock so every client sees changes in order.
 pub async fn publish_queue(session_id: &str, queued: &QueuedMessages, app: &Sink) {
     let held = queued.lock().await;
     let event = QueueChangedEvent {
@@ -427,6 +424,22 @@ impl StatusTracker {
             next
         })
     }
+}
+
+/// Borrowers have no cleanup handle of their own, including forks made in place.
+fn worktree_in_use(owner: &SessionIndexItem, name: &str, items: &[SessionIndexItem]) -> bool {
+    let path = worktree_path(&owner.project_path, name);
+    items.iter().any(|other| {
+        !other.archived && other.session_id != owner.session_id
+            && (other.cwd == path || (other.worktree_name.is_none() && other.cwd != other.project_path
+                && git::same_path(std::path::Path::new(&other.cwd), std::path::Path::new(&path))))
+    })
+}
+
+/// Check before cleanup too, since a project can remove files in its cleanup command.
+pub(crate) async fn shared_worktree(item: &SessionIndexItem) -> Result<bool> {
+    let Some(name) = item.worktree_name.as_deref() else { return Ok(false) };
+    Ok(worktree_in_use(item, name, crate::store::cached_index().await?.as_slice()))
 }
 
 /// Deletes the worktree an index entry names, if it names one.
@@ -742,6 +755,108 @@ enum PromptTarget {
     Automation,
 }
 
+pub enum Checkout<'a> {
+    Current,
+    New { name: Option<&'a str>, base: Option<&'a str> },
+    Existing(&'a str),
+}
+
+async fn resolve_pick(
+    harness: Harness, model: &ModelId, effort: Option<Effort>, fast: bool,
+) -> Result<(Option<Model>, Option<Effort>, bool)> {
+    // Resolved against whichever table can name it. The two single-vendor
+    // harnesses have one written here; pi's list is answered by the machine,
+    // so its models are looked up in what the probe last reported.
+    //
+    // `None` is legal for pi alone and means "let pi decide" — its own
+    // settings already name a model, and Carbon naming one it might have no
+    // key for is the worst possible first run.
+    let model_spec = match harness {
+        Harness::Pi => crate::harness::pi::models::find(model).await,
+        Harness::Fx => crate::harness::fx::models::find(model).await,
+        // grok's too: its list rides the handshake, so a model xAI shipped
+        // after this build still spawns.
+        Harness::Grok => crate::harness::grok::models::find(model).await,
+        // Codex's list is the machine's answer too now, with the table
+        // behind it — so a model shipped after this build still spawns.
+        Harness::Codex => crate::harness::codex::models::find(model).await,
+        Harness::Vibe | Harness::Acp(_) => crate::harness::agents::find_model(harness, model),
+        _ => Some(find_model(model).with_context(|| format!("unknown model {model}"))?),
+    };
+
+    // A model belongs to exactly one harness, and the pair reaches here from
+    // two places that each know only half of it — the composer's stored
+    // defaults and the `carbon` CLI's own flags — so nothing upstream makes
+    // them agree. Refused rather than quietly repaired: a session running on
+    // a model nobody picked is the failure that looks like success.
+    //
+    // The unset sentinel is exempt: it names no model, so there is nothing
+    // to be wrong about, and refusing it would refuse pi's own default.
+    // Codex answers the wider question itself: the lookup above
+    // searched what Codex reported *and* the table, where `runs_on`
+    // knows only the table and would refuse a model newer than this
+    // build.
+    // An ACP agent likewise judges its own ids, which may well be
+    // `opus` — a name `runs_on` would read as Claude Code's.
+    let runnable = match harness {
+        Harness::Codex | Harness::Acp(_) => model_spec.is_some(),
+        _ => runs_on(model, harness),
+    };
+
+    if !model.is_unset() && !runnable {
+        let named = model_spec
+            .as_ref()
+            .map(|m| m.label.clone())
+            .unwrap_or_else(|| model.to_string());
+        bail!("{named} is not a {} model", harness.label());
+    }
+
+    // Vibe validates thinking against the selected model after opening the session.
+    let effort = if harness == Harness::Vibe {
+        effort
+    } else {
+        model_spec.as_ref().and_then(|spec| resolve_effort(spec, effort))
+    };
+
+    // Clamped to what this harness *and this model* have a route to, and
+    // clamped **here** so the index records what the child was told rather
+    // than what was asked for. A `true` sitting on an entry that cannot
+    // honour it is not a cosmetic lie: it draws a lit switch over a session
+    // running at ordinary speed, and `carbon new` hands it down to every
+    // same-harness child the session spawns.
+    //
+    // Both halves are needed and the composer is not one of them. It runs
+    // the same narrowing in `fastFor`, but `carbon new --fast --model haiku`
+    // never goes near it — the orchestration socket reaches this function
+    // directly, which is the whole reason the rule is restated on this side.
+    //
+    // `None` means no model was named at all, since a model that *is* named
+    // and cannot run here already bailed above. fx is the one harness where
+    // that is ordinary and still fast: it applies fast mode per model itself
+    // and publishes no list of which, so "let fx decide" is as able to run
+    // fast as any named model. `standsWithNoModel` in `fastMode.ts` is the
+    // same reading, stated there because neither side can call the other.
+    let fast = fast
+        && harness.caps().fast_mode.offered()
+        && model_spec
+            .as_ref()
+            .map_or(harness == Harness::Fx, |spec| spec.supports_fast);
+    Ok((model_spec, effort, fast))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AgentPick {
+    from: Harness,
+    harness: Harness,
+    model: ModelId,
+    effort: Option<Effort>,
+    permission_mode: ApprovalPolicy,
+    fast: bool,
+    #[serde(default)]
+    options: std::collections::BTreeMap<String, String>,
+}
+
 impl SessionManager {
     /// This session's slot, made on first use. Slots are never removed: one is
     /// a few words, and removing it under a send still holding it would strand
@@ -879,13 +994,7 @@ impl SessionManager {
         // Recorded, not acted on: the picker checks the branch out when the
         // user picks it, so by here the tree is already on it.
         branch: Option<&str>,
-        use_worktree: bool,
-        worktree_name: Option<&str>,
-        // Where the worktree starts from, already resolved to a git ref by the
-        // caller — the orchestration socket turns a session id into one, and
-        // nothing below here knows sessions. `None` is the ordinary case and
-        // hands the tree to `claude -w`, which forks it from `origin/<default>`.
-        base_ref: Option<&str>,
+        checkout: Checkout<'_>,
         is_new_session: bool,
         // Set only for a session created over the orchestration socket. The
         // composer never has one, and it is recorded rather than acted on —
@@ -914,7 +1023,7 @@ impl SessionManager {
     ) -> Result<SendOutcome> {
         self.send_msg_inner(
             session_id, prompt, canvas_target, annotations, attachment_paths, issue_ids, harness, model, effort,
-            permission_mode, fast, cwd, branch, use_worktree, worktree_name, base_ref,
+            permission_mode, fast, cwd, branch, checkout,
             if is_new_session { PromptTarget::New } else { PromptTarget::Existing },
             parent_session_id, hidden, title, from, claim_continue, delivery, app, None, None,
         ).await
@@ -923,11 +1032,11 @@ impl SessionManager {
     /// Starts one scheduled prompt under its stance, with no usage-limit follow-up.
     pub(crate) async fn send_automation(
         &self, id: &str, prompt: &str, project: &str, title: &str,
-        harness: Harness, model: ModelId, stance: ApprovalPolicy, sink: &Sink,
+        harness: Harness, model: ModelId, effort: Option<Effort>, stance: ApprovalPolicy, sink: &Sink,
     ) -> Result<SendOutcome> {
         self.send_msg_inner(
-            id, prompt, None, &[], &[], &[], harness, model, None,
-            stance, false, project, None, false, None, None,
+            id, prompt, None, &[], &[], &[], harness, model, effort,
+            stance, false, project, None, Checkout::Current,
             PromptTarget::Automation, None, false, Some(title), None, None, None, sink, None, None,
         ).await
     }
@@ -948,9 +1057,7 @@ impl SessionManager {
         fast: bool,
         cwd: &str,
         branch: Option<&str>,
-        use_worktree: bool,
-        worktree_name: Option<&str>,
-        base_ref: Option<&str>,
+        checkout: Checkout<'_>,
         target: PromptTarget,
         parent_session_id: Option<&str>,
         hidden: bool,
@@ -968,83 +1075,7 @@ impl SessionManager {
             && get_session_index_item(session_id).await?.is_some_and(|item| item.model == model) {
             ModelId::default()
         } else { model };
-        // Resolved against whichever table can name it. The two single-vendor
-        // harnesses have one written here; pi's list is answered by the machine,
-        // so its models are looked up in what the probe last reported.
-        //
-        // `None` is legal for pi alone and means "let pi decide" — its own
-        // settings already name a model, and Carbon naming one it might have no
-        // key for is the worst possible first run.
-        let model_spec = match harness {
-            Harness::Pi => crate::harness::pi::models::find(&model).await,
-            Harness::Fx => crate::harness::fx::models::find(&model).await,
-            // grok's too: its list rides the handshake, so a model xAI shipped
-            // after this build still spawns.
-            Harness::Grok => crate::harness::grok::models::find(&model).await,
-            // Codex's list is the machine's answer too now, with the table
-            // behind it — so a model shipped after this build still spawns.
-            Harness::Codex => crate::harness::codex::models::find(&model).await,
-            Harness::Vibe | Harness::Acp(_) => crate::harness::agents::find_model(harness, &model),
-            _ => Some(find_model(&model).with_context(|| format!("unknown model {model}"))?),
-        };
-
-        // A model belongs to exactly one harness, and the pair reaches here from
-        // two places that each know only half of it — the composer's stored
-        // defaults and the `carbon` CLI's own flags — so nothing upstream makes
-        // them agree. Refused rather than quietly repaired: a session running on
-        // a model nobody picked is the failure that looks like success.
-        //
-        // The unset sentinel is exempt: it names no model, so there is nothing
-        // to be wrong about, and refusing it would refuse pi's own default.
-        // Codex answers the wider question itself: the lookup above
-        // searched what Codex reported *and* the table, where `runs_on`
-        // knows only the table and would refuse a model newer than this
-        // build.
-        // An ACP agent likewise judges its own ids, which may well be
-        // `opus` — a name `runs_on` would read as Claude Code's.
-        let runnable = match harness {
-            Harness::Codex | Harness::Acp(_) => model_spec.is_some(),
-            _ => runs_on(&model, harness),
-        };
-
-        if !model.is_unset() && !runnable {
-            let named = model_spec
-                .as_ref()
-                .map(|m| m.label.clone())
-                .unwrap_or_else(|| model.to_string());
-            bail!("{named} is not a {} model", harness.label());
-        }
-
-        // Vibe validates thinking against the selected model after opening the session.
-        let effort = if harness == Harness::Vibe {
-            effort
-        } else {
-            model_spec.as_ref().and_then(|spec| resolve_effort(spec, effort))
-        };
-
-        // Clamped to what this harness *and this model* have a route to, and
-        // clamped **here** so the index records what the child was told rather
-        // than what was asked for. A `true` sitting on an entry that cannot
-        // honour it is not a cosmetic lie: it draws a lit switch over a session
-        // running at ordinary speed, and `carbon new` hands it down to every
-        // same-harness child the session spawns.
-        //
-        // Both halves are needed and the composer is not one of them. It runs
-        // the same narrowing in `fastFor`, but `carbon new --fast --model haiku`
-        // never goes near it — the orchestration socket reaches this function
-        // directly, which is the whole reason the rule is restated on this side.
-        //
-        // `None` means no model was named at all, since a model that *is* named
-        // and cannot run here already bailed above. fx is the one harness where
-        // that is ordinary and still fast: it applies fast mode per model itself
-        // and publishes no list of which, so "let fx decide" is as able to run
-        // fast as any named model. `standsWithNoModel` in `fastMode.ts` is the
-        // same reading, stated there because neither side can call the other.
-        let fast = fast
-            && harness.caps().fast_mode.offered()
-            && model_spec
-                .as_ref()
-                .map_or(harness == Harness::Fx, |spec| spec.supports_fast);
+        let (model_spec, effort, fast) = resolve_pick(harness, &model, effort, fast).await?;
 
         // Resolved once for every path below — created, live, queued and
         // resumed alike — so a `#DRA-53` means the same thing whichever one the
@@ -1088,31 +1119,24 @@ impl SessionManager {
                 );
             }
 
-            // Only Claude Code's `-w` makes its own tree. For everything else
-            // the tree has to be one Carbon makes — the same route `--from`
-            // already takes, started where the CLI would have started it.
-            // Without this the tree is never created, and the session bails
-            // inside `Session::init` with its row already in the index: a
-            // sidebar row pointing at a directory that never existed and can
-            // never start. `HEAD` where there is no remote, matching what the
-            // CLI itself falls back to when the fetch fails.
-            let resolved_base = match (harness.caps().creates_own_worktree, use_worktree, base_ref) {
-                (false, true, None) => {
-                    Some(git::default_base(cwd).await.unwrap_or_else(|| "HEAD".into()))
+            // Only a new tree belongs to this session. Borrowed checkouts must never
+            // acquire a cleanup handle or run setup over an existing working directory.
+            let (worktree_name, base_ref, session_cwd) = match checkout {
+                Checkout::Current => (None, None, cwd.to_owned()),
+                Checkout::Existing(path) => {
+                    git::check_worktree(cwd, path, branch).await?;
+                    (None, None, path.to_owned())
                 }
-                _ => None,
-            };
-            let base_ref = base_ref.or(resolved_base.as_deref());
-
-            let worktree_name = if use_worktree {
-                Some(resolve_unclaimed_worktree_name(cwd, worktree_name).await?)
-            } else {
-                None
-            };
-
-            let session_cwd = match &worktree_name {
-                Some(name) => worktree_path(cwd, name),
-                None => cwd.to_string(),
+                Checkout::New { name, base } => {
+                    let name = resolve_unclaimed_worktree_name(cwd, name).await?;
+                    let path = worktree_path(cwd, &name);
+                    let base = match base {
+                        Some(base) => Some(base.to_owned()),
+                        None if harness.caps().creates_own_worktree => None,
+                        None => Some(git::default_base(cwd).await.unwrap_or_else(|| "HEAD".into())),
+                    };
+                    (Some(name), base, path)
+                }
             };
 
             // Read back rather than taken from the caller: the picker sends
@@ -1126,6 +1150,7 @@ impl SessionManager {
             // cover, and the shortest window is the one least able to go wrong.
             let branch = match branch {
                 Some(b) => Some(b.to_string()),
+                None if matches!(checkout, Checkout::Existing(_)) => None,
                 None => git::list_branches(cwd).await?.current,
             };
 
@@ -1140,7 +1165,7 @@ impl SessionManager {
             // Ahead of the index write, unlike the spawn below: a base git
             // cannot resolve has left nothing behind at all and the caller is
             // getting the error.
-            let owned_worktree = match (base_ref, &worktree_name) {
+            let owned_worktree = match (base_ref.as_deref(), &worktree_name) {
                 (Some(base), Some(name)) => {
                     git::create_worktree(cwd, name, base).await?;
                     true
@@ -1241,12 +1266,8 @@ impl SessionManager {
                 _ => git::snapshot_tree(&session_cwd).await,
             };
 
-            // A tree we made is a directory that already exists and a checkout
-            // already on the right commit, so the child starts in it and is told
-            // nothing about worktrees at all. Every other creation spawns at the
-            // project root, because the directory `-w` is about to make cannot
-            // be `chdir`ed into before it exists.
-            let (spawn_cwd, spawn_worktree) = if owned_worktree {
+            // Only a CLI creating its own tree needs to start at the project root.
+            let (spawn_cwd, spawn_worktree) = if owned_worktree || worktree_name.is_none() {
                 (session_cwd.as_str(), None)
             } else {
                 (cwd, worktree_name.as_deref())
@@ -1389,6 +1410,11 @@ impl SessionManager {
             return Ok(SendOutcome::default());
         }
 
+        let indexed = get_session_index_item(session_id).await?;
+        if indexed.as_ref().is_some_and(|item| item.harness != harness) {
+            bail!("This conversation changed agents. Reopen it before sending.");
+        }
+
         // Effort is fixed at spawn — the CLI has no `set_effort` control request
         // — so changing it means replacing the child. Resuming by id keeps the
         // conversation, and the log continues from the persisted seq.
@@ -1421,7 +1447,6 @@ impl SessionManager {
         // resuming in the wrong directory is both silent and destructive. It is
         // also where the baseline gets snapshotted, so a stale value would
         // diff the wrong tree.
-        let indexed = get_session_index_item(session_id).await?;
         let session_cwd = match &indexed {
             Some(item) => item.cwd.clone(),
             None => cwd.to_string(),
@@ -1611,6 +1636,8 @@ impl SessionManager {
         // asked for it — log copied, entry written — and this is the spawn that
         // carries out the CLI's, after which the session resumes like any other.
         let fork_from = indexed.as_ref().and_then(|i| i.fork_from.clone());
+        // A transferred checkout still needs setup. A local agent switch already opened its thread.
+        let handoff = indexed.as_ref().filter(|item| item.needs_checkout_setup());
 
         // A fork into a *new* worktree is the one resume whose directory does
         // not exist yet, and a missing directory cannot be `chdir`ed into.
@@ -1636,7 +1663,7 @@ impl SessionManager {
         // works, which is the more exact of the two baselines.
         // A fork into a new worktree starts as bare as a new session's.
         let _setup = crate::worktree_setup::StartOnDrop::new(
-            match &unmade_worktree {
+            match unmade_worktree.as_ref().or(handoff.filter(|item| item.needs_worktree_setup())) {
                 Some(item) => crate::worktree_setup::prepare(session_id, &item.project_path).await,
                 None => None,
             },
@@ -1693,7 +1720,7 @@ impl SessionManager {
             &spawn_cwd,
             &session_cwd,
             pending_worktree.as_deref(),
-            is_new_session,
+            handoff.is_some() || indexed.as_ref().is_some_and(|i| i.handoff_pending && harness == Harness::ClaudeCode),
             cli_fork,
             app,
         )
@@ -1721,6 +1748,64 @@ impl SessionManager {
             issues: linked,
             ..Default::default()
         })
+    }
+
+    /// Replace the idle child without opening a turn or changing the conversation's identity.
+    pub(crate) async fn switch_agent(
+        &self, id: &str, pick: AgentPick, app: &Sink,
+    ) -> Result<SessionIndexItem> {
+        let _counted = Sending::enter().await;
+        let AgentPick { from, harness, model, effort, permission_mode, fast, options } = pick;
+        anyhow::ensure!(harness.names_a_cli(), "Unknown agent.");
+        anyhow::ensure!(crate::agent_availability_for(harness).await.is_some_and(|agent| agent.available),
+            "{} is unavailable on this machine.", harness.label());
+        let (spec, effort, fast) = resolve_pick(harness, &model, effort, fast).await?;
+        let slot = self.slot(id).await;
+        let mut guard = slot.lock().await;
+        let old = get_session_index_item(id).await?.context("Conversation no longer exists.")?;
+        if old.harness == harness {
+            return Ok(old);
+        }
+        anyhow::ensure!(old.harness == from, "The agent changed on another device. Reopen the conversation.");
+        anyhow::ensure!(old.fork_from.is_none(), "Send the first message in this fork before switching agents.");
+        anyhow::ensure!(!crate::orchestration::tasks::cleanup_pending(id).await?, "This task is being canceled.");
+        if let Some(child) = guard.as_ref() {
+            anyhow::ensure!(!child.status.lock().await.has_outstanding_work(), "Wait for the agent to finish before switching.");
+            anyhow::ensure!(child.queued.lock().await.is_empty(), "Wait for queued messages before switching.");
+        }
+        let mut next = old.clone();
+        next.change_agent(harness, model, effort, permission_mode, fast);
+        if matches!(harness, Harness::Acp(_)) {
+            next.pending_agent_config = Some(options);
+        }
+        if let Some(child) = guard.take() {
+            child.kill().await?;
+        }
+        // The startup handshake reads the new pick and writes its native thread id back.
+        crate::store::save_agent(&next).await?;
+        let started = Session::init(id, harness, spec.as_ref(), effort, permission_mode, fast,
+            &old.cwd, &old.cwd, None, true, None, app).await;
+        let child = match started {
+            Ok(child) => child,
+            Err(error) => {
+                crate::store::save_agent(&old).await?;
+                return Err(error);
+            }
+        };
+        if let Err(error) = crate::atoms::follow_agent(id, harness).await {
+            let _ = child.kill().await;
+            crate::store::save_agent(&old).await?;
+            return Err(error);
+        }
+        *guard = Some(child);
+        if old.needs_worktree_setup() {
+            if let Some(setup) = crate::worktree_setup::prepare(id, &old.project_path).await {
+                crate::worktree_setup::start(setup, old.cwd);
+            }
+        }
+        let updated = get_session_index_item(id).await?.context("Conversation no longer exists.")?;
+        app.emit(crate::orchestration::SESSION_CHANGED, &updated).ok();
+        Ok(updated)
     }
 
     /// Acceptance and deletion share the recipient lock, so a removed target cannot gain new mail.
@@ -1800,7 +1885,7 @@ impl SessionManager {
         let from = dispatch.sender().cloned();
         self.send_msg_inner(
             &id, &prompt, None, &[], &[], &[], target.harness, target.model, target.effort,
-            target.permission_mode, target.fast, &target.cwd, None, false, None, None,
+            target.permission_mode, target.fast, &target.cwd, None, Checkout::Current,
             PromptTarget::Existing, None, false, None, from, None, None, app, Some(locked), Some(dispatch),
         ).await?;
         Ok(true)
@@ -1915,7 +2000,7 @@ impl SessionManager {
         // `~/.claude/projects` for `<id>.jsonl` and pi's resume handle is a
         // file copied by id, so neither is addressed by directory.
         if parent.harness == Harness::Grok
-            && matches!(crate::harness::grok::stored_cwd(session_id).await, Ok(None))
+            && matches!(crate::harness::grok::stored_cwd(parent.native_id()).await, Ok(None))
         {
             bail!(
                 "grok has no record of this conversation — it files one under the directory it \
@@ -1981,6 +2066,9 @@ impl SessionManager {
         };
 
         let mut item = parent.fork(fork_id, worktree_name.as_deref());
+        if matches!(parent.harness, Harness::ClaudeCode | Harness::Grok) {
+            item.fork_from = Some(parent.native_id().to_owned());
+        }
         if conversation_copy.is_some() {
             item.thread_id = conversation_copy;
         }
@@ -2385,6 +2473,10 @@ impl SessionManager {
             bail!("that session is not running in a worktree");
         }
 
+        if shared_worktree(&item).await? {
+            bail!("Another task is using this worktree. Settle it before removing the worktree.");
+        }
+
         // A hidden child is drawn in this session's crew alone, so nothing on
         // screen offers to remove its tree: it goes with this one. First, and a
         // refusal stops here — this session's own button is then still there to
@@ -2478,7 +2570,11 @@ impl SessionManager {
     pub async fn settle(&self, session_id: &str) -> Result<()> {
         let stopped = self.stop_everything(session_id).await;
         if let Ok(Some(item)) = get_session_index_item(session_id).await {
-            tokio::spawn(async move { crate::worktree_setup::cleanup(&item, true).await });
+            tokio::spawn(async move {
+                if matches!(shared_worktree(&item).await, Ok(false)) {
+                    crate::worktree_setup::cleanup(&item, true).await;
+                }
+            });
         }
         stopped
     }
@@ -2563,10 +2659,12 @@ impl SessionManager {
         // naming the orphaned path with no session behind it, which is a
         // channel of its own and not this one.
         if let Some(item) = get_session_index_item(session_id).await? {
-            // Silent: the log it would be filed in is about to go.
-            crate::worktree_setup::cleanup(&item, false).await;
-            if let Err(e) = remove_session_worktree(&item).await {
-                eprintln!("could not remove worktree for {session_id}: {e}");
+            if !shared_worktree(&item).await? {
+                // Silent: the log it would be filed in is about to go.
+                crate::worktree_setup::cleanup(&item, false).await;
+                if let Err(e) = remove_session_worktree(&item).await {
+                    eprintln!("could not remove worktree for {session_id}: {e}");
+                }
             }
         }
 
@@ -3871,6 +3969,17 @@ impl std::fmt::Display for Undelivered {
     }
 }
 
+/// The session's `cwd` off the index, the same authority a resume reads, for
+/// making annotation source paths relative. Read only when one carries a source.
+async fn annotations_cwd(session_id: &str, annotations: &[AnnotationInput]) -> Option<std::path::PathBuf> {
+    if !annotations.iter().any(|a| a.source.is_some()) {
+        return None;
+    }
+    let index = crate::store::read_index().await.ok()?;
+    let item = index.into_iter().find(|item| item.session_id == session_id)?;
+    Some(item.cwd.into())
+}
+
 /// Persists the user's own prompt event, emits it, then writes it to the
 /// child's stdin — the CLI never echoes a prompt back, so this is the only
 /// place it enters the transcript.
@@ -3916,8 +4025,9 @@ async fn deliver_prompt(
     // a non-image attachment becomes an `@path` mention on the prompt, and
     // the transcript has to show what the model was actually given.
     let mut prepared = attachments::prepare(session_id, prompt, attachment_paths, harness).await?;
+    let cwd = annotations_cwd(session_id, annotations).await;
     let (annotations, crops) =
-        attachments::prepare_annotations(session_id, annotations, prepared.images.len()).await;
+        attachments::prepare_annotations(session_id, annotations, prepared.images.len(), cwd.as_deref()).await;
     prepared.images.extend(crops);
     let text = prepared.text;
     let sent = crate::mcp_mentions::with_hint(&text, mcp_servers);
@@ -3942,6 +4052,10 @@ async fn deliver_prompt(
         None => sent,
     };
 
+    let indexed = get_session_index_item(session_id).await?;
+    let handoff = indexed.as_ref().is_some_and(|item| item.handoff_pending);
+    let sent = if handoff { crate::continuation::with_history(session_id, &sent).await? } else { sent };
+
     // Ahead of the event for a second reason, and this one is about failure
     // rather than content. Codex resolves a leading `/skill` by asking its own
     // child, which can go unanswered — and everything below this line is
@@ -3959,7 +4073,7 @@ async fn deliver_prompt(
     };
 
     // A child dying after this write can create a newer interruption before the send returns.
-    let interruption_id = get_session_index_item(session_id).await?.and_then(|item| item.interruption)
+    let interruption_id = indexed.and_then(|item| item.interruption)
         .filter(|interruption| interruption.resumed_at.is_none()).map(|interruption| interruption.id);
     let payload = AgentEventPayload::UserMessage {
         text,
@@ -3990,7 +4104,7 @@ async fn deliver_prompt(
     // and first, so a Set aside the reader makes after seeing the event lands
     // after this and wins. Best effort: a sidebar flag is not worth failing a
     // delivery over.
-    if queued {
+    if queued || handoff {
         if let Err(e) = crate::store::clear_on_delivery(session_id).await {
             eprintln!("[clear aside err] {e:#}");
         }
@@ -4081,6 +4195,11 @@ async fn deliver_prompt(
         }
         other => other?,
     };
+    if handoff {
+        if let Err(err) = crate::store::finish_handoff(session_id).await {
+            eprintln!("[handoff] could not record first send: {err:#}");
+        }
+    }
     Ok((sent, runs, interruption_id))
 }
 
@@ -4801,8 +4920,10 @@ pub async fn strand_queue_on_exit(
                     (message.text.clone(), Vec::new())
                 }
             };
+        let cwd = annotations_cwd(session_id, &message.annotations).await;
         let (annotations, crops) =
-            attachments::prepare_annotations(session_id, &message.annotations, prepared_images.len()).await;
+            attachments::prepare_annotations(session_id, &message.annotations, prepared_images.len(), cwd.as_deref())
+                .await;
         prepared_images.extend(crops);
         let images = prepared_images
             .iter()
@@ -4852,6 +4973,20 @@ pub async fn strand_queue_on_exit(
 mod tests {
     use super::*;
     use crate::harness::claude_code::{mapper::Mapper, parser};
+
+    #[test]
+    fn active_borrower_protects_the_owners_worktree() {
+        let path = worktree_path("/project", "shared");
+        let owner = SessionIndexItem::new(
+            "owner", Harness::ClaudeCode, &path, "/project", Some("shared"), None,
+            "task", ModelId::new("opus"), None, ApprovalPolicy::Auto, false, None,
+        );
+        let mut borrower = owner.fork("borrower", None);
+        assert!(worktree_in_use(&owner, "shared", &[borrower.clone()]));
+        assert!(!worktree_in_use(&owner, "different", &[borrower.clone()]));
+        borrower.archived = true;
+        assert!(!worktree_in_use(&owner, "shared", &[owner.clone(), borrower]));
+    }
 
     /// `steer` tells a send that failed after the bubble was logged from one
     /// that failed before it by the marker alone, so it has to survive as

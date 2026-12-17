@@ -435,6 +435,18 @@ pub(crate) async fn is_atom(session_id: &str) -> bool {
     }
 }
 
+pub(crate) async fn follow_agent(session_id: &str, harness: Harness) -> Result<()> {
+    if !is_atom(session_id).await {
+        return Ok(());
+    }
+    service()?.update(|state| {
+        let atom = state.atoms.iter_mut().find(|a| a.session_id == session_id)
+            .context("This Atom has changed conversations.")?;
+        atom.harness = harness;
+        Ok(())
+    }).await
+}
+
 impl Service {
     fn path(&self) -> PathBuf {
         self.home.join("atoms.json")
@@ -588,7 +600,7 @@ async fn write_roster(service: &Service) -> Result<()> {
         out.push_str(&format!("- **{name}** — {role} Session: `{}`\n", atom.session_id));
     }
     out.push_str("\n# Projects\n\nPass one of these to `carbon session new --project`.\n\n");
-    for project in crate::projects::list_projects().await.unwrap_or_default() {
+    for project in crate::projects::read_projects().await.unwrap_or_default() {
         out.push_str(&format!("- {} — `{}`\n", project.name, project.path));
     }
     let _one_writer = ROSTER.lock().await;
@@ -640,9 +652,7 @@ async fn bootstrap(service: &Service, atom: &Atom, prompt: &str) -> Result<()> {
             false,
             &folder.to_string_lossy(),
             None,
-            false,
-            None,
-            None,
+            session::Checkout::Current,
             true,
             None,
             false,

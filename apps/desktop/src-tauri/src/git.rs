@@ -42,6 +42,83 @@ async fn git(cwd: &str, args: &[&str]) -> Option<String> {
     exec(cwd, &[("GIT_OPTIONAL_LOCKS", "0")], args).await.ok()
 }
 
+/// Files whose path ends with `suffix`, from the repository's root: tracked,
+/// and untracked but not ignored, since the file being worked on is often new.
+/// A dev server names its files from its own root, which in a monorepo is
+/// not the repository's.
+pub async fn tracked_ending_with(cwd: &str, suffix: &str) -> Vec<String> {
+    let escaped: String = suffix
+        .chars()
+        .flat_map(|c| match c {
+            '*' | '?' | '[' | ']' | '\\' => vec!['\\', c],
+            c => vec![c],
+        })
+        .collect();
+    let spec = format!(":(top,glob)**/{escaped}");
+    let args = ["ls-files", "-z", "--full-name", "--cached", "--others", "--exclude-standard", "--", &spec];
+    let Some(out) = git(cwd, &args).await else {
+        return Vec::new();
+    };
+    out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect()
+}
+
+/// Every checkout of `cwd`'s repository, the main one and each worktree,
+/// each also spelled without macOS's `/private`: git prints the real path,
+/// while a dev server may name a file through the `/var` or `/tmp` symlink.
+pub async fn checkout_roots(cwd: &str) -> Vec<PathBuf> {
+    let Some(list) = git(cwd, &["worktree", "list", "--porcelain"]).await else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    for path in list.lines().filter_map(|l| l.strip_prefix("worktree ")) {
+        let path = PathBuf::from(path.trim());
+        if let Ok(rest) = path.strip_prefix("/private") {
+            roots.push(Path::new("/").join(rest));
+        }
+        roots.push(path);
+    }
+    roots
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct ExistingWorktree {
+    pub path: String,
+    pub branch: Option<String>,
+}
+
+/// Git reports the main checkout first. A prunable record can still name a directory on disk.
+pub async fn list_worktrees(cwd: &str) -> Result<Vec<ExistingWorktree>, Fail> {
+    let raw = exec(cwd, &[], &["worktree", "list", "--porcelain", "-z"]).await?;
+    let mut trees = Vec::new();
+    for record in raw.split("\0\0").skip(1) {
+        let mut fields = record.split('\0');
+        let Some(path) = fields.next().and_then(|line| line.strip_prefix("worktree ")) else { continue };
+        if fields.clone().any(|f| f == "bare" || f.starts_with("prunable"))
+            || !Path::new(path).join(".git").is_file() || same_path(Path::new(path), Path::new(cwd)) {
+            continue;
+        }
+        let branch = fields.find_map(|f| f.strip_prefix("branch refs/heads/")).map(str::to_owned);
+        trees.push(ExistingWorktree { path: path.into(), branch });
+    }
+    Ok(trees)
+}
+
+/// Recheck the selection at launch, including drafts restored after a checkout was replaced.
+pub async fn check_worktree(project: &str, path: &str, branch: Option<&str>) -> Result<()> {
+    let valid = list_worktrees(project).await?.into_iter()
+        .any(|tree| tree.path == path && tree.branch.as_deref() == branch);
+    if !valid {
+        bail!("The selected worktree changed or is no longer available. Choose a worktree again.");
+    }
+    let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let root = exec(project, &[], &common).await?;
+    let tree = exec(path, &[], &common).await?;
+    if !same_path(Path::new(root.trim_end()), Path::new(tree.trim_end())) {
+        bail!("The selected worktree no longer belongs to this project.");
+    }
+    Ok(())
+}
+
 /// [`git`]'s stdout trimmed, and `None` where that leaves nothing.
 async fn git_line(cwd: &str, args: &[&str]) -> Option<String> {
     let out = git(cwd, args).await?;
@@ -53,6 +130,13 @@ async fn git_line(cwd: &str, args: &[&str]) -> Option<String> {
 /// an HTTPS one on another name the same repository.
 pub async fn origin(cwd: &str) -> Option<String> {
     git_line(cwd, &["remote", "get-url", "origin"]).await.map(|url| repo_key(&url))
+}
+
+/// Cloud checks the branch against origin, so a second GitHub remote cannot stand in for it.
+#[cfg(feature = "desktop")]
+pub(crate) async fn github_origin(cwd: &str) -> Option<String> {
+    let url = git_line(cwd, &["remote", "get-url", "origin"]).await?;
+    (remote_host(&url) == Some("github.com")).then(|| repo_key(&url))
 }
 
 fn repo_key(url: &str) -> String {
@@ -2237,6 +2321,28 @@ mod tests {
         }
 
         path
+    }
+
+    #[tokio::test]
+    async fn existing_worktrees_are_checked_against_git_at_launch() {
+        let repo = scratch_repo().await;
+        let at = repo.to_str().unwrap();
+        let tree = scratch_worktree(&repo, "shared", None).await;
+        let other = repo.join("detached tree");
+        run(at, &["worktree", "add", "--detach", other.to_str().unwrap()]).await.unwrap();
+        let listed = list_worktrees(at).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        let pick = listed.iter().find(|w| w.branch.is_some()).unwrap();
+        assert!(same_path(&tree, Path::new(&pick.path)));
+        assert_eq!(pick.branch.as_deref(), Some("worktree-shared"));
+        check_worktree(at, &pick.path, pick.branch.as_deref()).await.unwrap();
+        assert!(check_worktree(at, &pick.path, Some("wrong")).await.is_err());
+        assert!(check_worktree(at, at, None).await.is_err());
+        let detached = listed.iter().find(|w| w.branch.is_none()).unwrap();
+        check_worktree(at, &detached.path, None).await.unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+        assert!(check_worktree(at, &detached.path, None).await.is_err());
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     /// The whole point of the function: the tree holds the commits of the ref

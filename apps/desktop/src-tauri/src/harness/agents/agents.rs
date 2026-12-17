@@ -111,11 +111,7 @@ pub async fn init(
     mcp: &crate::mcp::proxy::SessionProxy,
 ) -> Result<Session> {
     let id = agent_id(harness)?;
-    let seq_start = if is_new_session {
-        0
-    } else {
-        next_seq_by_session_id(session_id).await?
-    };
+    let seq_start = next_seq_by_session_id(session_id).await?;
 
     let launch = if harness == Harness::Vibe {
         catalog::Launch {
@@ -155,6 +151,7 @@ pub async fn init(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::provider_connections::configure(&mut command, Some(harness)).await;
     let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start {}", harness.label()))?;
 

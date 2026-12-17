@@ -12,7 +12,7 @@ import {
   ServerGlyph18,
   ServerOutline18,
 } from "@/components/icons/nucleo";
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type ComponentType, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ClipboardEvent, type ComponentType, type FormEvent, type ReactNode } from "react";
 
 import Segmented from "@/components/Segmented";
 import CommandChip from "@/components/settings/CommandChip";
@@ -73,13 +73,6 @@ function firstPick(servers: ServerInfo[], local: ServerInfo | null): string {
   return failing?.id ?? behind?.id ?? LOCAL;
 }
 
-/// A raised surface's edge as a ring rather than a border, in the hairline
-/// tokens that flip with mode, with the card shadow under it in light alone:
-/// dark's is `none`, which would void the ring sharing its shadow list. The
-/// lines dividing the list from the pane stay borders, since they divide.
-const SURFACE =
-  "bg-card ring-1 ring-(--hairline) shadow-(--shadow-card) dark:shadow-none dark:ring-(--hairline-strong)";
-
 /// What turns up in place — a failure, the remote access strip — fades in 4px
 /// from above; exits are instant. Reduced motion keeps the fade alone.
 const ENTER =
@@ -121,7 +114,7 @@ function Dot({ tone, className }: { tone: Tone; className?: string }) {
 /// machine's settings one step in. A remote one's projects and sessions join
 /// the sidebar while it is connected and stay, dimmed, while it is not — its
 /// agents keep running there either way.
-export default function ServersSettings() {
+export default function ServersSettings({ reveal }: { reveal?: string }) {
   const servers = useServers();
   const local = useLocalServer();
   const [adding, setAdding] = useState(false);
@@ -212,6 +205,14 @@ export default function ServersSettings() {
     setFocusTo("pane");
   };
 
+  useLayoutEffect(() => {
+    if (reveal === "Remote access") pick(LOCAL);
+    else if (reveal && reveal !== "Add server") {
+      const server = current ?? servers[0];
+      if (server) pick(server.id);
+    }
+  }, [reveal]);
+
   const openWake = (id: string) => {
     forgetWakeFailure(id);
     setWakeEditing((open) => (open?.id === id ? open : { id, opening: ++openings.current }));
@@ -241,7 +242,7 @@ export default function ServersSettings() {
   return (
     <>
       <SettingsHeaderAction>
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
+        <Button data-setting="Add server" variant="secondary" size="sm" className="ml-auto" onClick={() => setAdding(true)}>
           <PlusOutline18 data-icon="inline-start" className="size-3.5" />
           Add server
         </Button>
@@ -254,15 +255,14 @@ export default function ServersSettings() {
           ref={split}
           data-drilled={drilled}
           className={cn(
-            "group/split grid overflow-hidden rounded-xl",
-            SURFACE,
+            "settings-card group/split grid overflow-hidden",
             "@min-[520px]:min-h-110 @min-[520px]:grid-cols-[12.5rem_minmax(0,1fr)]",
           )}
         >
           <nav
             ref={nav}
             aria-label="Servers"
-            className="flex min-w-0 flex-col gap-0.5 p-1.5 @min-[520px]:border-r @min-[520px]:border-border/60 @max-[520px]:group-data-[drilled=true]/split:hidden"
+            className="flex min-w-0 flex-col gap-0.5 bg-foreground/[0.02] p-1.5 @min-[520px]:border-r @min-[520px]:border-border/60 @max-[520px]:group-data-[drilled=true]/split:hidden"
           >
             <Pick
               id={LOCAL}
@@ -369,19 +369,7 @@ export default function ServersSettings() {
         </div>
       </div>
 
-      <AddServerDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        onInstall={(line, name, wake) => {
-          setAdding(false);
-          setInstalling({
-            line,
-            name: name || line.replace(/^ssh\s+/, ""),
-            connect: async () =>
-              (await invoke<ServerInfo>("add_ssh_server", { line, name: name || null, wake }, LOCAL)).id,
-          });
-        }}
-      />
+      {adding && <AddServer onClose={() => setAdding(false)} />}
       {installing && <ServerSetupDialog {...installing} onClose={() => setInstalling(null)} />}
       {trusting?.server.ssh && (
         <HostKeyDialog
@@ -427,11 +415,8 @@ function Pick({
       data-pick={id}
       aria-current={active || undefined}
       onClick={onClick}
-      // rounded-md: the card's 14px less the list's 6px inset, so the picked
-      // row sits concentric in the corner. Background only, at hover speed:
-      // the list is walked often, and the pane switches with no transition.
       className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-[background-color] duration-100 ease-out focus-visible:ring-3 focus-visible:ring-ring/50",
+        "flex cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none transition-[background-color] duration-100 ease-out focus-visible:ring-3 focus-visible:ring-ring/50",
         active ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
       )}
     >
@@ -470,7 +455,7 @@ function PaneHeader({ title, subtitle, trailing }: { title: ReactNode; subtitle:
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-1 pb-5">
+    <section data-setting={title} className="flex flex-col gap-1 pb-5">
       <h4 className="pb-1 text-xs font-medium text-muted-foreground">{title}</h4>
       {children}
     </section>
@@ -480,7 +465,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /// A label beside its value, the way the pane lists facts.
 function Fact({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex min-h-8 items-center gap-3">
+    <div data-setting={label === "Channel" ? "Release channel" : label} className="flex min-h-8 items-center gap-3">
       <span className="w-28 shrink-0 text-ui text-muted-foreground">{label}</span>
       <div className="flex min-w-0 flex-1 text-ui">{children}</div>
       {action}
@@ -534,7 +519,7 @@ function ServerPane({
   const failed = server.on && server.status === "disconnected" && (server.error || server.fix);
   const wakeFailure = wakeFailureOf(server);
   const address = server.ssh ?? server.url;
-  const retry = () => void invoke("set_server_on", { id: server.id, on: true }, LOCAL).catch(console.error);
+  const retry = () => void (invoke("set_server_on", { id: server.id, on: true }, LOCAL)).catch(console.error);
   const renameHint = useId();
 
   return (
@@ -624,7 +609,7 @@ function ServerPane({
           <code className="truncate font-mono text-code text-foreground" title={address}>{address}</code>
         </Fact>
         {wake ? (
-          <div className="py-1">{wake}</div>
+          <div data-setting="Wake command" className="py-1">{wake}</div>
         ) : (
           <Fact
             label="Wake command"
@@ -901,7 +886,7 @@ function RemoteStrip({ address }: { address: string }) {
 // 4px: the strip's 8px less its 3px inset and 1px border, so the end button's
 // hover hugs the strip's corner.
 const STRIP_ICON =
-  "mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground outline-none transition-[scale,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 motion-safe:active:scale-[0.96]";
+  "mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground outline-none transition-colors duration-150 ease-out hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
 
 function CopyIcon({ label, done, onClick }: { label: string; done: boolean; onClick: () => void }) {
   return (
@@ -1138,16 +1123,8 @@ function asFailure(err: unknown): Failure {
 /// Two ways in. The SSH line is the one a reader already has: the app logs in
 /// with it, forwards the server's port, reads its token and starts it if it is
 /// stopped. Address and token is for a server reached some other way.
-function AddServerDialog({
-  open,
-  onClose,
-  onInstall,
-}: {
-  open: boolean;
-  onClose: () => void;
-  /// Reached Carbon's absence over a working login: set it up there.
-  onInstall: (line: string, name: string, wake: string | null) => void;
-}) {
+export function AddServer({ onClose }: { onClose: () => void }) {
+  const [installing, setInstalling] = useState<{ line: string; name: string; connect: () => Promise<string> } | null>(null);
   const [viaSsh, setViaSsh] = useState(true);
   const [line, setLine] = useState("");
   const [url, setUrl] = useState("");
@@ -1213,8 +1190,12 @@ function AddServerDialog({
       const failed = asFailure(err);
       if (failed.fix?.kind === "install") {
         const [l, n] = [line.trim(), name.trim()];
-        close();
-        onInstall(l, n, checked.wake);
+        setInstalling({
+          line: l,
+          name: n || l.replace(/^ssh\s+/, ""),
+          connect: async () =>
+            (await invoke<ServerInfo>("add_ssh_server", { line: l, name: n || null, wake: checked.wake }, LOCAL)).id,
+        });
         return;
       }
       setFailure(failed);
@@ -1232,8 +1213,9 @@ function AddServerDialog({
 
   const ready = viaSsh ? line.trim() : url.trim() && token.trim();
 
+  if (installing) return <ServerSetupDialog {...installing} onClose={onClose} />;
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && close()}>
+    <Dialog open onOpenChange={(next) => !next && close()}>
       <DialogContent className="grid-cols-[minmax(0,1fr)]" showClose={false} dismissible={!started}>
         <DialogHeader>
           <DialogTitle>Add server</DialogTitle>

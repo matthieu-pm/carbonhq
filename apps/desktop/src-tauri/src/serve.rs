@@ -222,8 +222,16 @@ pub async fn run(port: u16) -> Result<()> {
     if let Err(error) = crate::atoms::start(&home, sink.clone()).await {
         eprintln!("[atoms startup] {error:#}");
     }
-    tokio::spawn(crate::remote_access::start(sink.clone()));
-    tokio::spawn(crate::tunnel::warm(crate::tunnel::SHARE));
+    if std::env::var_os("CARBON_LOCAL_GUEST").is_some() {
+        let runtime = tokio::runtime::Handle::current();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            runtime.block_on(shut_down(0));
+        });
+    } else {
+        tokio::spawn(crate::remote_access::start(sink.clone()));
+        tokio::spawn(crate::tunnel::warm(crate::tunnel::SHARE));
+    }
 
     eprintln!(
         "carbon-serve listening on ws://{}, token in {}",
@@ -734,9 +742,6 @@ struct Hello {
     token: String,
     #[serde(default)]
     host: Option<HostOffer>,
-    /// `"island"` from Carbon Island, which [`island_used`] counts by.
-    #[serde(default)]
-    client: Option<String>,
     /// The client reports the sessions it starts here itself — the reader's
     /// app on another machine — so this server must not count them too.
     #[serde(default)]
@@ -1110,6 +1115,29 @@ async fn read_file(path: &str) -> Result<files::FileBody, String> {
     Ok(body)
 }
 
+async fn read_chat_file(session_id: &str, path: &str) -> Result<String, String> {
+    let session = store::get_session_index_item(session_id).await
+        .map_err(|e| e.to_string())?.ok_or("Session unavailable.")?;
+    let file = match servable(path).await {
+        Some(file) => file,
+        None => chat_file_under(&session.cwd, path).await.ok_or("Download unavailable outside this checkout.")?,
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let bytes = crate::docs::read_file_capped(file.to_str().ok_or("Invalid path.")?, 8 * 1024 * 1024).await?;
+    Ok(STANDARD.encode(bytes))
+}
+
+async fn chat_file_under(cwd: &str, path: &str) -> Option<PathBuf> {
+    let root = tokio::fs::canonicalize(cwd).await.ok()?;
+    let file = tokio::fs::canonicalize(path).await.ok()?;
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "zip" | "pdf" | "txt" | "md" | "csv" | "tsv" | "json" | "log" |
+        "png" | "jpg" | "jpeg" | "webp" | "gif") {
+        return None;
+    }
+    (file.starts_with(root) && file.is_file()).then_some(file)
+}
+
 async fn servable_under(home: &std::path::Path, path: &str) -> Option<PathBuf> {
     let real = tokio::fs::canonicalize(path).await.ok()?;
     let browser = home.join("browser");
@@ -1278,8 +1306,6 @@ async fn connection(
     // through the tunnel or a `carbon-serve` listener too, neither of them hosts.
     let counts = hello.as_ref().is_some_and(|h| h.counts);
     let hello = hello.filter(|_| hosts);
-    // The local listener alone, like the host offer: the island runs on this Mac.
-    let island = hello.as_ref().is_some_and(|h| h.client.as_deref() == Some("island"));
     let offer = hello.and_then(|h| h.host);
     if let Some(offer) = offer {
         *host() = Some(Host { connection, browser: offer.browser, frames: replies.clone(), waiting: HashMap::new() });
@@ -1351,14 +1377,8 @@ async fn connection(
         let watch = (call.cmd == "watch_docs").then(|| canvas_watch.clone());
         tokio::spawn(crate::analytics::CLIENT_COUNTS.scope(counts, async move {
             let _permit = permit;
-            let args = tag_dictation(&call.cmd, call.args, island);
-            let reply = match dispatch(&call.cmd, args, sink, watch, figma_credentials).await {
-                Ok(ok) => {
-                    if island {
-                        island_used(&call.cmd);
-                    }
-                    json!({ "id": call.id, "ok": ok })
-                }
+            let reply = match dispatch(&call.cmd, call.args, sink, watch, figma_credentials).await {
+                Ok(ok) => json!({ "id": call.id, "ok": ok }),
                 Err(err) => json!({ "id": call.id, "err": err }),
             };
             if !*replies.closed.borrow() {
@@ -1378,44 +1398,6 @@ async fn connection(
     drop(replies);
     let _ = writer.await;
     failed.map_or(Ok(()), |e| Err(e.into()))
-}
-
-/// Dictation forwarded to the app carries `via`, set here off the hello and
-/// never taken from the caller, so only the island's connection counts as the
-/// island in `transcribe_audio`'s report.
-#[cfg(feature = "desktop")]
-fn tag_dictation(cmd: &str, args: Value, island: bool) -> Value {
-    if !crate::transcription::HOSTED.contains(&cmd) {
-        return args;
-    }
-    let mut args = match args {
-        Value::Object(args) => args,
-        _ => serde_json::Map::new(),
-    };
-    args.remove("via");
-    if island {
-        args.insert("via".into(), json!("island"));
-    }
-    Value::Object(args)
-}
-
-#[cfg(not(feature = "desktop"))]
-fn tag_dictation(_: &str, args: Value, _: bool) -> Value {
-    args
-}
-
-/// What the island did, counted off its connection rather than a per-call
-/// argument, and on the call succeeding. Each is also activity: somebody
-/// working through the island all day with Carbon's window hidden is using Carbon.
-fn island_used(cmd: &str) {
-    let feature = match cmd {
-        "island_opened" => "island_open",
-        "send_msg" => "island_send",
-        "respond_permission" | "answer_questions" => "island_card",
-        _ => return,
-    };
-    crate::analytics::track("feature_used", json!({ "feature": feature }));
-    crate::analytics::track_active_day();
 }
 
 /// A reply from the host, handed to the call waiting on it.
@@ -1511,6 +1493,7 @@ async fn dispatch(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<Canva
         enable_automation(id: String, enabled: bool) => crate::automations::enable(id, enabled).await;
         delete_automation(id: String) => crate::automations::delete(id).await;
         run_automation(id: String) => crate::automations::run_now(id, sink).await;
+        draft_automation(session_id: String) => crate::automations::draft(session_id).await;
         board_status() => crate::board::status().await;
         board_issue_token(name: String, guest: Option<bool>) => crate::board::issue_token(name, guest).await;
         board_revoke_token(id: String) => crate::board::revoke_token(id).await;
@@ -1585,17 +1568,10 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
     ) {
         return dispatch_mac(cmd, args, sink).await;
     }
-    // The recorder and model live in the app, so a client with no microphone
-    // of its own — the Island — dictates through the app's.
+    // The recorder and model live in the app.
     #[cfg(feature = "desktop")]
     if crate::transcription::HOSTED.contains(&cmd) {
         return host_call(cmd, args).await.unwrap_or_else(|| Err(json!("Open Carbon to dictate.")));
-    }
-    // The Island's title opens its session in the app's window, which only the
-    // app can raise, and the island opens on the session that window shows.
-    #[cfg(feature = "desktop")]
-    if matches!(cmd, "show_session" | "selected_session") {
-        return host_call(cmd, args).await.unwrap_or_else(|| Err(json!("Carbon's window is closed.")));
     }
     // A `carbon-serve` updates itself; the Mac's server follows the app instead.
     #[cfg(not(feature = "desktop"))]
@@ -1627,11 +1603,11 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
             harness: Harness, model: ModelId, effort: Option<Effort>,
             permission_mode: ApprovalPolicy, fast: bool, cwd: String,
             branch: Option<String>, use_worktree: bool, worktree_name: Option<String>,
-            base_ref: Option<String>, is_new_session: bool, delivery: Option<crate::session::PromptDelivery>,
+            base_ref: Option<String>, existing_worktree: Option<String>, is_new_session: bool, delivery: Option<crate::session::PromptDelivery>,
         ) => crate::send_msg(
             &session_id, &prompt, canvas_prompt, attachment_paths, annotations, harness, model, effort,
             permission_mode, fast, &cwd, branch.as_deref(), use_worktree,
-            worktree_name.as_deref(), base_ref.as_deref(), is_new_session, delivery, sink,
+            worktree_name.as_deref(), base_ref.as_deref(), existing_worktree.as_deref(), is_new_session, delivery, sink,
         ).await;
         interrupt_session(session_id: String) => crate::interrupt_session(&session_id, sink).await;
         list_work_recovery(session_id: Option<String>) => crate::recovery::list_work_recovery(session_id).await;
@@ -1653,6 +1629,12 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         rename_session(session_id: String, title: String) => crate::rename_session(session_id, title, sink).await;
         rerun_worktree_setup(session_id: String) => crate::rerun_worktree_setup(&session_id).await;
         delete_session(session_id: String) => crate::delete_session(&session_id).await;
+        machine_usage() => ok(crate::machine_usage::sample().await);
+        continuation_target(cwd: String) => crate::continuation::target(&cwd).await.map_err(crate::Fail::from);
+        capture_continuation(session_id: String, target: String) => crate::continuation::capture(&session_id, &target).await.map_err(crate::Fail::from);
+        restore_continuation(cwd: String, transfer: crate::continuation::Transfer) => crate::continuation::restore(&cwd, transfer, sink).await.map_err(crate::Fail::from);
+        switch_session_agent(session_id: String, pick: crate::session::AgentPick) =>
+            crate::session::manager().switch_agent(&session_id, pick, &sink).await.map_err(crate::Fail::from);
         fork_session(session_id: String, fork_id: String, worktree: bool) =>
             crate::fork_session(&session_id, &fork_id, worktree).await;
         link_session_canvas(session_id: String, path: String) => crate::session_canvases::link_open_file(session_id, path, &sink).await;
@@ -1672,6 +1654,8 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         list_session_index_items(archived: bool) => store::list_session_index_items(archived).await;
         profile_usage() => crate::profile_usage::profile_usage().await;
         token_activity() => crate::token_ledger::token_activity().await;
+        agent_records_reading() => crate::token_ledger::agent_records_reading().await;
+        set_agent_records_reading(on: bool) => crate::token_ledger::set_agent_records_reading(on).await;
         get_session_by_id(session_id: String, turns: Option<u32>) => store::get_session_by_id(&session_id, turns).await;
         get_session_page(session_id: String, before: u64, turns: u32) => store::get_session_page(&session_id, before, turns, sink).await;
         get_session_since(session_id: String, after: Vec<String>) => store::get_session_since(&session_id, after).await;
@@ -1740,11 +1724,9 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         track_feature(feature: String, target: Option<crate::BrowserTarget>) => ok(crate::track_feature(feature, target));
         track_render_error(code: Option<u32>, frames: Vec<String>) => ok(crate::track_render_error(code, frames));
         track_active_day() => ok(crate::analytics::track_active_day());
-        // The panel opening, which nothing else reaches the server for; counted
-        // by `island_used` off the connection, so the call itself does nothing.
-        island_opened() => ok(());
 
         // Git and files.
+        list_worktrees(cwd: String) => git::list_worktrees(&cwd).await;
         list_branches(cwd: String) => git::list_branches(&cwd).await;
         fetch_branches(cwd: String) => git::fetch_branches(&cwd).await;
         checkout_branch(cwd: String, branch: String, stash: bool) => git::checkout_branch(&cwd, &branch, stash).await;
@@ -1771,6 +1753,7 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         remove_canvas_folder(project_path: String, folder: String) => crate::canvas_commands::remove_folder(project_path, folder, &sink).await;
         list_dir(cwd: String, dir: String) => files::list_dir(cwd, dir).await;
         read_file(path: String) => read_file(&path).await;
+        read_chat_file(session_id: String, path: String) => read_chat_file(&session_id, &path).await;
         // Servers listening on *this* machine, which is the one a forwarded
         // port reaches.
         terminal_open(owner: uuid::Uuid, session_id: String, id: uuid::Uuid, additional: bool) =>
@@ -1791,15 +1774,6 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         read_attachments(paths: Vec<String>) => ok(crate::attachments::read_attachments(paths).await);
         list_drafts() => crate::drafts::list_drafts().await;
         save_draft(draft: Value) => crate::drafts::save_draft(draft).await;
-        // The island's ⌘S. Unlike `save_draft`, which the app's own autosave
-        // calls on every pause in typing, it says so: nothing else tells the app.
-        create_draft(draft: Value) => {
-            let saved = crate::drafts::save_draft(draft).await;
-            if saved.is_ok() {
-                sink.emit(crate::drafts::DRAFTS_CHANGED, ()).ok();
-            }
-            saved
-        };
         delete_draft(id: String) => crate::drafts::delete_draft(id).await;
         read_doc(path: String) => crate::docs::read_doc(path).await;
         list_pages(query: Option<String>, project_path: Option<String>, trashed: Option<bool>) => crate::pages::list_pages(query, project_path, trashed).await;
@@ -1861,6 +1835,10 @@ async fn dispatch_core(cmd: &str, args: Value, sink: Sink, canvas_watch: Option<
         merge_pr(cwd: String, number: u64, method: MergeMethod) => github::merge_pr(cwd, number, method).await;
         delete_branch(cwd: String, number: u64) => github::delete_branch(cwd, number).await;
         reopen_pr(cwd: String, number: u64) => github::reopen_pr(cwd, number).await;
+        pr_options(cwd: String, number: u64) => github::pr_options(cwd, number).await;
+        pr_commit_diff(cwd: String, oid: String) => github::pr_commit_diff(cwd, oid).await;
+        pr_diff(cwd: String, number: u64) => github::pr_diff(cwd, number).await;
+        edit_pr(cwd: String, number: u64, url: String, edit: github::PrChange) => github::edit_pr(cwd, number, url, edit).await;
         mark_pr_ready(cwd: String, number: u64) => github::mark_pr_ready(cwd, number).await;
         recheck_gh() => ok(github::recheck_gh().await);
         get_integrations() => ok(issues::get_integrations().await);
@@ -2219,15 +2197,6 @@ mod tests {
         std::fs::remove_file(&file).ok();
     }
 
-    #[cfg(feature = "desktop")]
-    #[test]
-    fn dictation_via_comes_from_the_connection() {
-        let forged = json!({ "via": "island", "path": "/x.wav" });
-        assert_eq!(tag_dictation("retry_transcription", forged.clone(), false), json!({ "path": "/x.wav" }));
-        assert_eq!(tag_dictation("stop_transcription", Value::Null, true), json!({ "via": "island" }));
-        assert_eq!(tag_dictation("send_msg", forged.clone(), false), forged);
-    }
-
     #[test]
     fn hello_names_the_side_behind() {
         let token = "abc";
@@ -2308,6 +2277,24 @@ mod tests {
         assert_eq!(live.payload(false)["queued"][0]["queued"].as_array().unwrap().len(), 2);
         live.note("queue_changed", &json!({ "sessionId": "s", "queued": [] }));
         assert!(live.queued.is_empty());
+    }
+
+    #[tokio::test]
+    async fn chat_download_stays_in_the_checkout() {
+        let home = std::env::temp_dir().join(format!("carbon-chat-test-{}", uuid::Uuid::new_v4()));
+        let cwd = home.join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("file.zip"), b"zip").unwrap();
+        std::fs::write(home.join("file.zip"), b"outside").unwrap();
+        let project = cwd.to_str().unwrap();
+        assert!(chat_file_under(project, cwd.join("file.zip").to_str().unwrap()).await.is_some());
+        assert!(chat_file_under(project, cwd.join("../file.zip").to_str().unwrap()).await.is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(home.join("file.zip"), cwd.join("link.zip")).unwrap();
+            assert!(chat_file_under(project, cwd.join("link.zip").to_str().unwrap()).await.is_none());
+        }
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[tokio::test]

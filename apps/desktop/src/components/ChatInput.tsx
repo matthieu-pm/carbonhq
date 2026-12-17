@@ -1,3 +1,5 @@
+import { usePreviewAnswer } from "@/components/WorkspacePreview";
+import { useTaskPreferences } from "@/lib/taskPreferences";
 import {
   useContext,
   useEffect,
@@ -8,10 +10,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Popover } from "radix-ui";
+import { DropdownMenuClass } from "@/components/ui/dropdown-menu";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowUp, ChevronDown, CornerDownLeft, Plus, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerDownLeft, Paperclip, Square, X } from "lucide-react";
 
+import "./composer/conversation.css";
 import DraftAnnotationPill from "@/components/composer/DraftAnnotationPill";
 import AttachmentTray from "@/components/composer/AttachmentTray";
 import FileMentionMenu from "@/components/composer/FileMentionMenu";
@@ -42,7 +45,7 @@ import { AtomConversation } from "@/components/atoms/AtomConversation";
 import { parseAtomReply } from "@/lib/atomReply";
 import { isAtomSession } from "@/components/atoms/types";
 import { setAtomReply, useAtomReply } from "@/hooks/useAtomReply";
-import { useDraft } from "@/hooks/useDraft";
+import { readDraft, useDraft } from "@/hooks/useDraft";
 import { useFileSearch } from "@/hooks/useFileSearch";
 import { useHotkey } from "@/hooks/useHotkey";
 import { useChord } from "@/hooks/useShortcuts";
@@ -93,7 +96,7 @@ type ChatInputProps = {
   /// its paths described a second time.
   /// `delivery` says how a prompt sent mid-turn lands: Enter steers it into
   /// the turn, the `queue.send` chord holds it for after (#402).
-  onSend: (message: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery: PromptDelivery) => void;
+  onSend: (message: string, attachments: Attachment[], annotations: PendingAnnotation[], delivery: PromptDelivery) => unknown;
   /// What the `/` picker offers. Empty until the backend's probe lands, and
   /// empty forever where the harness publishes none — fx, and Codex with no
   /// skills installed. A command typed by hand still works either way, since
@@ -109,6 +112,7 @@ type ChatInputProps = {
   /// worktree session mentions paths inside its tree — the CLI resolves `@path`
   /// against the directory it was spawned in, and those are the same one.
   cwd?: string | null;
+  attachmentProject?: string | null;
   /// An issue tracker is connected, so `#` opens a picker. Drawn in the
   /// placeholder and nowhere else — the picker itself simply finds nothing
   /// without one.
@@ -142,7 +146,8 @@ type ChatInputProps = {
   /// a new task. A node rather than the controls' own props, so this component
   /// keeps owning layout and measurement and nothing else.
   toolbar?: ReactNode;
-  compactToolbar?: boolean;
+  /// Conversations put Add context beside the primary action and the toolbar below.
+  inlineContext?: ReactNode;
   /// The dictate button and, while recording, the level and its two buttons.
   ///
   /// A node like `toolbar`, and for the same reason: the recorder lives in
@@ -199,7 +204,8 @@ type ChatInputProps = {
   /// and the toolbar, dictation and Send share the row under it — in a session
   /// the toolbar sits below the card and Send rides the text's line.
   isNewTask?: boolean;
-  /// Drawn above the card on a new task: the home's headline.
+  workspace?: boolean;
+  /// Drawn above the card on the main new-task screen.
   heading?: ReactNode;
   /// The title of the session this box sends into, named in the placeholder.
   /// Only while a split view is up: one composer under several transcripts is
@@ -263,6 +269,7 @@ export default function ChatInput({
   commandsLoading = false,
   mcpServers = NO_MCP,
   cwd = null,
+  attachmentProject = cwd,
   issuesConnected = false,
   issueTrackers = { linear: false, github: false },
   sessions = [],
@@ -271,7 +278,7 @@ export default function ChatInput({
   onCancelRecording,
   queuedCount = 0,
   toolbar,
-  compactToolbar = false,
+  inlineContext,
   dictation,
   dictating = false,
   away = false,
@@ -288,6 +295,7 @@ export default function ChatInput({
   sessionId = null,
   draftKey = sessionId,
   isNewTask = false,
+  workspace = false,
   heading,
   target = null,
   placeholder,
@@ -298,11 +306,21 @@ export default function ChatInput({
   onRemoveWorktree,
   floating = false,
 }: ChatInputProps) {
+  const conversation = !!inlineContext;
+  const answer = usePreviewAnswer(conversation && !floating ? sessionId : null);
+  const floatingChat = floating && conversation;
+  const separateActions = isNewTask || floatingChat;
   const atom = useContext(AtomConversation);
   const quote = useAtomReply(draftKey);
-  const [message, setMessage] = useDraft(draftKey);
+  const [draft, setDraft] = useDraft(draftKey);
+  const custom = typeof answer === "object" ? answer : undefined;
+  const message = custom?.message ?? draft;
+  const setMessage = custom?.setMessage ?? setDraft;
   const editorRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (custom?.focus) editorRef.current?.focus();
+  }, [custom?.key, custom?.focus]);
   // Past one line the text takes the card's whole width and the controls drop
   // under it; one line keeps them beside it, so the resting height is unchanged.
   const [stacked, setStacked] = useState(false);
@@ -316,8 +334,7 @@ export default function ChatInput({
   useLayoutEffect(() => {
     const box = editorRef.current;
     const controlsBox = controlsRef.current;
-    // A new task's controls sit in the card's own bottom row, never beside the text.
-    if (isNewTask || compactToolbar || !box || !controlsBox) return;
+    if (separateActions || !box || !controlsBox) return;
     const check = () => {
       if (!message) {
         swappedFor.current = null;
@@ -346,7 +363,7 @@ export default function ChatInput({
     const observer = new ResizeObserver(check);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [message, sessionId, isNewTask, compactToolbar]);
+  }, [message, sessionId, separateActions]);
   // Read by the session-switch effect below, which must stay keyed on the
   // session alone: the draft it wants is the one that arrived *with* that
   // switch, and depending on `message` would rerun it on every keystroke and
@@ -364,7 +381,7 @@ export default function ChatInput({
 
   const [recent, recordCommand] = useRecentCommands();
 
-  const attachKey = attachmentKey(draftKey, cwd);
+  const attachKey = attachmentKey(draftKey, attachmentProject);
   const attachments = useAttachments(attachKey);
   const annotations = useAnnotations(attachKey);
   const server = serverOfPath(cwd ?? "");
@@ -765,16 +782,15 @@ export default function ChatInput({
   // prompt and pressing a button that was never going to work.
   const preparingAnnotations = annotations.some(a => a.preparing);
   const queueChord = useChord("queue.send");
+  const keys = useTaskPreferences();
   const canSend =
     !preparingAnnotations && !notice && !held && (message.trim().length > 0 || attachments.length > 0 || annotations.length > 0);
 
-  /// Dictation and Send, drawn in exactly one of two places.
-  ///
-  /// Built once and placed by `singleLine` rather than written out twice: two
-  /// copies of a submit button is two things to keep in step, and the one that
-  /// is wrong is the one nobody is looking at.
+  const micPrimary = (workspace || conversation) && !!dictation && !canSend && !busy && !held && !notice && !preparingAnnotations;
+
   const controls = (
-    <div ref={controlsRef} className="ml-auto flex shrink-0 items-center gap-1">
+    <div ref={controlsRef} className="ml-auto flex shrink-0 items-center gap-1" data-composer-actions data-mic-primary={micPrimary || undefined}>
+      {!floatingChat && inlineContext}
       {dictation}
 
       {/* One button, two jobs, and what is typed decides which. Stopping is what
@@ -786,7 +802,7 @@ export default function ChatInput({
           Enter-to-send lives in `onKeyDown`, not in this button being the form's
           submitter. On a new task it only ever sends: neither `busy` nor a
           queue is reachable before a session exists. */}
-      {!dictating &&
+      {!dictating && !micPrimary &&
         (() => {
           const stopping = busy && !canSend && !preparingAnnotations;
 
@@ -798,7 +814,7 @@ export default function ChatInput({
                   size="icon-sm"
                   disabled={stopping ? !onStop : !canSend}
                   onClick={stopping ? onStop : undefined}
-                  aria-label={stopping ? "Stop" : "Send"}
+                  aria-label={stopping ? "Stop" : answer ? "Send answer" : "Send"}
                   // The one filled button that keeps `--primary`. Everywhere but
                   // Default light the two tokens are the same value, so this says
                   // nothing there; on that palette it is what makes Send the
@@ -840,8 +856,8 @@ export default function ChatInput({
                   ? "Stop"
                   : held
                     ? held
-                    : busy
-                      ? `Steer this turn${queueChord ? ` · ${formatChord(queueChord).join("")} queues it for after` : ""}`
+                    : answer ? "Send answer" : busy
+                      ? `Steer this turn${queueChord && keys.queueKey === "queue" ? ` · ${formatChord(queueChord).join("")} queues it for after` : ""}`
                       : "Send"}
               </TooltipContent>
             </Tooltip>
@@ -850,7 +866,7 @@ export default function ChatInput({
     </div>
   );
 
-  const submit = (delivery: PromptDelivery = "steer") => {
+  const submit = async (delivery: PromptDelivery = "steer") => {
     // Enter has its own path into here, so the disabled button is not the
     // guard — without this, the one route that never touches the button still
     // sends.
@@ -863,12 +879,19 @@ export default function ChatInput({
     // A file the server would refuse can only fail the send; its tile says so.
     if (server !== LOCAL && attachments.some((a) => a.size > MAX_UPLOAD_BYTES)) return;
 
+    if (answer) {
+      if (!trimmed || attachments.length || annotations.length) return;
+      if (typeof answer === "object") return answer.submit();
+      if (await answer(trimmed) && readDraft(draftKey) === message) setDraft("");
+      return;
+    }
+
     // Recorded on send rather than on pick: choosing a command from the list
     // and then deleting it is not using it. Taken from the text, so a command
     // typed by hand counts the same as one picked.
     for (const name of usedCommands(trimmed, commands)) recordCommand(name);
 
-    onSend(trimmed, attachments, annotations, delivery);
+    if (onSend(trimmed, attachments, annotations, delivery) === false) return;
     if (draftKey && quote) setAtomReply(draftKey, null);
     setMessage("");
     // The box is empty, so the caret has nowhere else to be — and left where it
@@ -923,8 +946,14 @@ export default function ChatInput({
 
   return (
     <div className={cn(!floating && "px-4 pb-4", isNewTask && activity && "pb-0")}>
+      <DropdownMenuClass.Provider value={workspace ? "workspace-menu" : undefined}>
       <form
-        className={floating ? undefined : "mx-auto max-w-3xl"}
+        id={answer ? "answer-" + sessionId : undefined}
+        className={cn(
+          !floating && "mx-auto max-w-3xl",
+          workspace && "workspace-composer",
+          conversation && "conversation-composer",
+        )}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -933,6 +962,8 @@ export default function ChatInput({
         {/* Inside the form so it shares the composer's column and centre. */}
         {isNewTask && !floating && heading}
 
+        {answer && (attachments.length > 0 || annotations.length > 0) &&
+          <p role="status" className="mb-2 px-2 text-xs text-muted-foreground">Answers are text only. Remove attachments or minimize the question to send a message.</p>}
         {floating ? (notice ?? pending) && <div className="px-2 pt-2">{notice ?? pending}</div> : (notice ?? pending)}
 
         {/* Above the toolbar in both states, so the failure reads before the
@@ -1069,7 +1100,10 @@ export default function ChatInput({
                 moment a file crosses the window. Inert to pointer events — the
                 drop is the OS's, and Tauri delivers it whatever is on top. */}
             {dragging && (
-              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-2xl border-2 border-muted-foreground/25 bg-background/70 text-ui text-muted-foreground">
+              <div className={cn(
+                "pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 border-2 border-muted-foreground/25 bg-background/70 text-ui text-muted-foreground",
+                conversation ? "rounded-[inherit]" : "rounded-2xl",
+              )}>
                 <Paperclip className="size-3.5" strokeWidth={2} />
                 Drop to attach
               </div>
@@ -1112,26 +1146,10 @@ export default function ChatInput({
               className={cn(
                 "composer-input-row flex items-end gap-1 px-3",
                 isNewTask ? "pt-3" : "py-3",
-                (stacked || quote) && !isNewTask && "flex-wrap",
+                (stacked || quote) && !separateActions && "flex-wrap",
               )}
             >
-              {compactToolbar && (
-                <Popover.Root>
-                  <Popover.Trigger asChild>
-                    {/* Ghost's hover thins the fill toward the page, which on a filled tile reads as
-                        the button backing away, so hover and open step the fill toward the text instead. */}
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Conversation tools"
-                      className="shrink-0 bg-muted text-muted-foreground hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] dark:hover:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)] aria-expanded:bg-[color-mix(in_oklch,var(--muted),var(--foreground)_8%)]"><Plus /></Button>
-                  </Popover.Trigger>
-                  <Popover.Portal>
-                    <Popover.Content side="top" align="start" sideOffset={10} collisionPadding={12} aria-label="Conversation tools"
-                      className="z-50 max-w-[calc(100vw-24px)] rounded-xl border border-edge-surface bg-popover backdrop-blur-xl p-1.5 text-popover-foreground shadow-(--shadow-surface)">
-                      {toolbar}
-                    </Popover.Content>
-                  </Popover.Portal>
-                </Popover.Root>
-              )}
-              <div className={cn("composer-text relative min-w-0 flex-1", quote ?"order-first basis-full" : stacked && !isNewTask && "basis-full")}>
+              <div className={cn("composer-text relative min-w-0 flex-1", !separateActions && (quote || stacked) && "basis-full")}>
                 <RichInput
                   // **One editor per session, because the undo stack lives in
                   // the editor.** Kept across a session switch, ⌘Z in the
@@ -1139,7 +1157,7 @@ export default function ChatInput({
                   // the input event would write it into *this* session's draft.
                   // A remount is what ends a stack; the cost is focus, which a
                   // switch was not keeping anyway.
-                  key={sessionId ?? "new"}
+                  key={custom?.key ?? sessionId ?? "new"}
                   // Registered as well as held, so dictation can hand focus
                   // back from `App`, which has no route to this element.
                   innerRef={(el) => {
@@ -1168,9 +1186,9 @@ export default function ChatInput({
                   // out loud — the sidebar's own button is New task — where
                   // session is what the index, the CLI and this file call the
                   // same thing.
-                  placeholder={placeholder ?? (
-                    !isNewTask && target
-                      ? target
+                  placeholder={answer ? "Type your answer…" : placeholder ?? (
+                    !isNewTask && target ? target
+                      : conversation ? "Ask anything, @ to mention, / for commands"
                       : [
                           isNewTask ? "Describe a task." : "Follow-up.",
                           "@files.",
@@ -1226,23 +1244,18 @@ export default function ChatInput({
                     // Esc is not read here — it is the document listener's, so it
                     // works with the composer unfocused too.
 
-                    // The queue chord holds the prompt for after the turn. Read
-                    // here rather than bound on the document, since every mounted
-                    // composer would answer one there. Idle, it simply sends.
-                    // Not while a picker is open: half a `/` or `@` is no prompt.
-                    const pressed = !e.nativeEvent.isComposing && !(menuOpen && rowCount > 0) && chordFromKey(e);
-                    if (pressed && queueChord && sameChord(pressed, queueChord)) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      submit("queue");
-                      return;
-                    }
-
-                    // Shift+Enter is the only way to get a newline; plain Enter sends.
-                    if (e.key === "Enter" && plainEnter && !e.nativeEvent.isComposing) {
-                      if (!e.shiftKey) {
+                    const available = !e.nativeEvent.isComposing && !(menuOpen && rowCount > 0);
+                    const chord = available && chordFromKey(e);
+                    const queue = chord && queueChord && sameChord(chord, queueChord);
+                    const enter = available && e.key === "Enter" && plainEnter;
+                    const alt = available && busy && e.key === "Enter" && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
+                    if (queue || enter || alt) {
+                      const action = queue ? (busy ? keys.queueKey : "queue") : alt ? keys.altEnter :
+                        e.shiftKey ? "newline" : busy ? keys.enter : "steer";
+                      if (queue) e.stopPropagation();
+                      if (action !== "newline") {
                         e.preventDefault();
-                        submit();
+                        submit(action);
                         return;
                       }
 
@@ -1288,7 +1301,7 @@ export default function ChatInput({
                 />
               </div>
 
-              {!isNewTask && controls}
+              {!separateActions && controls}
             </div>
 
             {/* The toolbar's own `px-1` plus this row's 6px puts its buttons
@@ -1303,7 +1316,13 @@ export default function ChatInput({
           </div>
         </div>
 
-        {floating && isNewTask ? null : isNewTask ? (
+        {floatingChat ? (
+          <div className="floating-controls">
+            {inlineContext}
+            <div className="conversation-footer">{toolbar}</div>
+            {controls}
+          </div>
+        ) : floating && isNewTask ? null : isNewTask ? (
           // Hidden while a picker is open, and the list sitting over this row is
           // the smaller half of why: Enter completes the highlighted row there
           // rather than sending, and the picker draws its own ↵ hint saying so.
@@ -1349,10 +1368,11 @@ export default function ChatInput({
               )}
             </div>
           </div>
-        ) : compactToolbar ? null : (
-          <div className={floating ? "px-1.5 pb-1.5" : "pt-1.5"}>{toolbar}</div>
+        ) : (
+          <div className={conversation ? "conversation-footer pt-0.5" : floating ? "px-1.5 pb-1.5" : "pt-1.5"}>{toolbar}</div>
         )}
       </form>
+      </DropdownMenuClass.Provider>
     </div>
   );
 }

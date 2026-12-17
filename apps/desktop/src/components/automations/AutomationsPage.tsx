@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AutomationBrowser, AutomationTab, useAutomationBrowser } from "./AutomationBrowser";
+import { automationStatus, filterAutomations } from "./filters";
+import { Mark } from "./TriggerMark";
+import type { Template } from "./templates";
 import { useEnabledAgents } from "@/hooks/useEnabledAgents";
-import { ArrowUpRight, CalendarClock, ChevronDown, ChevronRight, MessagesSquare, Pencil, Play, Plus } from "lucide-react";
-import { QuickTimerOutline18 } from "@/components/icons/nucleo";
+import { ArrowUpRight, ChevronDown, ChevronRight, Pencil, Play } from "lucide-react";
 import { AGENT_NAMES } from "@/components/settings/agentConfig";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,14 +26,14 @@ import { SelectField } from "@/components/ui/select-field";
 import AutomationEditor from "./AutomationEditor";
 import {
   boardCadence,
-  cadence,
+  scheduleSummary,
   pausedNote,
   QUEUE_CAP,
   stamp,
   stances,
-  weekdays,
   type Automation,
   type Inventory,
+  type Prefill,
   type Run,
 } from "./types";
 
@@ -106,28 +109,48 @@ function BoardSource({ run }: { run: Run }) {
 }
 
 type PageProps = {
+  viewsHost: HTMLDivElement | null;
+  alignX: number;
   server: string;
   projects: Project[];
   scoped: boolean;
   onSession: (id: string, server: string) => void;
+  /// "Automate this session": opens the editor filled in, on the session's machine.
+  prefill?: (Prefill & { server: string }) | null;
+  /// The prefilled editor closed, saved or not.
+  onPrefillDone?: () => void;
 };
 
 export default function AutomationsPage(props: PageProps) {
-  const [server, setServer] = useState(props.server);
+  const [server, setServer] = useState(props.prefill?.server ?? props.server);
+  const prefillServer = props.prefill?.server;
+  useEffect(() => {
+    if (prefillServer) setServer(prefillServer);
+  }, [prefillServer]);
   return <AutomationList key={server} {...props} server={server} onServer={setServer} />;
 }
 
 function AutomationList({
+  viewsHost, alignX,
   server,
   projects,
   scoped,
   onServer,
   onSession,
+  prefill,
+  onPrefillDone,
 }: PageProps & { onServer: (id: string) => void }) {
   const remotes = useServers();
+  const page = useRef<HTMLDivElement>(null);
+  const browser = useAutomationBrowser("All automations");
+  const { filters, sorted } = browser;
+  const [template, setTemplate] = useState<Template>();
   const [inventory, setInventory] = useState<Inventory>();
   const [selected, setSelected] = useState<string | null>(null);
-  const [editor, setEditor] = useState<Automation | "new" | null>(null);
+  const [editor, setEditor] = useState<Automation | "new" | null>(prefill ? "new" : null);
+  useEffect(() => {
+    if (prefill) { setTemplate(undefined); setEditor("new"); }
+  }, [prefill]);
   const [deleting, setDeleting] = useState<Automation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -174,15 +197,55 @@ function AutomationList({
   const agents = useEnabledAgents(server);
   const available = agents.filter((h) => honoursMode(h, "manual"));
   const attached = projects.filter((p) => serverOfPath(p.path) === server);
-  const automations = inventory?.automations.filter(
-    (a) => !scoped || attached.some((p) => displayPath(p.path) === a.spec.project),
-  );
+  const create = () => {
+    setTemplate(undefined);
+    setEditor("new");
+  };
+  if (editor)
+    return (
+      <AutomationEditor
+        viewsHost={viewsHost}
+        alignX={alignX}
+        template={editor === "new" && template?.source === "Schedule" ? template : undefined}
+        automation={editor === "new" ? null : editor}
+        prefill={editor === "new" ? prefill : null}
+        server={server}
+        projects={attached}
+        agents={available}
+        onClose={() => {
+          setEditor(null);
+          onPrefillDone?.();
+        }}
+        onSaved={(id) => {
+          browser.setFilters({ view: "All automations", query: "" });
+          browser.setSearch(false);
+          setSelected(id);
+          setEditor(null);
+          onPrefillDone?.();
+          void refresh();
+        }}
+      />
+    );
+  const options = attached.map((p) => ({ name: p.name, path: displayPath(p.path) }));
+  const automations = inventory && filterAutomations(inventory.automations, filters, options, scoped);
+  if (sorted) automations?.sort((a, b) => a.spec.name.localeCompare(b.spec.name));
   return (
-    <main aria-label="Automations" className="content-backdrop min-w-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-4xl px-5 py-10 sm:px-10">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">Automations</h1>
-          <div className="flex items-center gap-2">
+    <>
+      <AutomationTab {...{ viewsHost, alignX, page, create }} title="Automations" />
+      <AutomationBrowser
+        page={page}
+        state={browser}
+        projects={options}
+        create={create}
+        available={(t) =>
+          t.source === "Schedule"
+        }
+        choose={(t) => {
+          setTemplate(t);
+          if (t.source === "Schedule") setEditor("new");
+        }}
+        actions={
+          <>
             {remotes.length > 0 && (
               <SelectField
                 label="Machine"
@@ -195,32 +258,24 @@ function AutomationList({
                 ]}
               />
             )}
-            <Button size="sm" onClick={() => setEditor("new")}>
-              <Plus />
-              New automation
-            </Button>
-          </div>
-        </header>
-        <p className="mb-5 text-ui text-muted-foreground">
-          You can close the window while the Carbon server is running. A sleeping or offline machine cannot run a
-          schedule on time.
-        </p>
+          </>
+        }
+      >
         {(loadError || error) && (
           <p role="alert" className="mb-4 text-ui text-destructive">
             {error || loadError}
           </p>
         )}
-        {!inventory && !loadError && <p className="text-ui text-muted-foreground">Loading automations…</p>}
-        {automations?.length === 0 && (
-          <div className="flex flex-col items-center gap-2 rounded-xl border border-border px-6 py-14 text-center">
-            <CalendarClock className="mb-1 size-6 text-muted-foreground" />
-            <h2 className="text-sm font-medium">No automations yet</h2>
-            <p className="text-ui text-muted-foreground">
-              Schedule a prompt, or start one from Board messages, in a fresh session in your project.
-            </p>
-          </div>
+        {!automations?.length && !loadError && (
+          <p className="grid h-40 place-items-center text-muted-foreground">
+            {!inventory
+              ? "Loading automations…"
+              : filters.view !== "All automations" || filters.query || filters.status || filters.source || filters.project
+                ? "No automations match these filters"
+                : "No automations yet"}
+          </p>
         )}
-        <div className="grid gap-3">
+        <div className="my-4 grid gap-0.5 empty:hidden">
           {automations?.map((a) => {
             const { spec } = a;
             const schedule = spec.schedule;
@@ -234,40 +289,27 @@ function AutomationList({
             const next = board
               ? boardNow(a)
               : !a.enabled
-              ? "Paused"
-              : a.nextRun
-                ? "Next · " + stamp(a.nextRun, schedule.timezone)
-                : "Schedule finished";
+                ? "Paused"
+                : a.nextRun
+                  ? "Next · " + stamp(a.nextRun, schedule.timezone)
+                  : "Schedule finished";
             return (
-              <section key={a.id} className="overflow-hidden rounded-xl border border-border bg-card">
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left hover:bg-muted/40"
-                  aria-expanded={open}
-                  onClick={() => setSelected(open ? null : a.id)}
-                >
-                  {board ? (
-                    <MessagesSquare className="size-4 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <QuickTimerOutline18 className="size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{spec.name}</span>
-                    <span className="block text-ui text-muted-foreground">
-                      {next}
-                      {!board && a.enabled && a.nextRun && " · " + schedule.timezone}
-                    </span>
-                    {!open && runs[0]?.detail && (
-                      <span className="block truncate text-ui text-muted-foreground">{runs[0].detail}</span>
-                    )}
+              <section key={a.id} className="min-w-0">
+                <button type="button" className="auto-row" aria-expanded={open} onClick={() => setSelected(open ? null : a.id)}>
+                  <Chevron />
+                  <Mark source={board ? "Board" : "Schedule"} />
+                  <strong>{spec.name}</strong>
+                  <span className="truncate">
+                    {project} · {next}
+                    {!board && a.enabled && a.nextRun && " · " + schedule.timezone}
                   </span>
-                  <span className="text-ui">
+                  <span className="ml-auto">
                     <ResultLabel run={runs[0]} />
                   </span>
-                  <Chevron className="size-4 text-muted-foreground" />
+                  <span className="auto-badge">{automationStatus(a)}</span>
                 </button>
                 {open && (
-                  <div className="grid gap-4 border-t border-border px-4 py-4">
+                  <div className="auto-surface mx-2 mb-2 grid gap-3 p-4">
                     <div>
                       <p className="mb-1 text-ui text-muted-foreground">
                         {project} · {AGENT_NAMES[spec.harness]}
@@ -281,12 +323,7 @@ function AutomationList({
                           {board.reply && " · replies in the thread"}
                         </p>
                       ) : (
-                        <p className="mt-2 text-ui text-muted-foreground">
-                          {cadence(schedule)}
-                          {schedule.frequency === "weekly" && " · " + weekdays[schedule.weekday ?? 0]}
-                          {schedule.date && " · " + schedule.date}
-                          {schedule.frequency !== "interval" && " · " + schedule.time.slice(0, 5)} · {schedule.timezone}
-                        </p>
+                        <p className="mt-2 text-ui text-muted-foreground">{scheduleSummary(schedule)}</p>
                       )}
                       {overflow > 0 && (
                         <p role="status" className="mt-2 text-ui text-amber-600 dark:text-amber-400">
@@ -342,13 +379,18 @@ function AutomationList({
                             </div>
                             <div className="flex shrink-0 items-center gap-1">
                               {run.board?.held && (
-                                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void action("board_retry_task", run.id)}>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busy}
+                                  onClick={() => void action("board_retry_task", run.id)}
+                                >
                                   Retry task
                                 </Button>
                               )}
                               {run.sessionId && (
                                 <Button size="sm" variant="ghost" onClick={() => onSession(run.sessionId!, server)}>
-                                  Open session
+                                  Open thread
                                   <ArrowUpRight />
                                 </Button>
                               )}
@@ -363,21 +405,7 @@ function AutomationList({
             );
           })}
         </div>
-      </div>
-      {editor && (
-        <AutomationEditor
-          automation={editor === "new" ? null : editor}
-          server={server}
-          projects={attached}
-          agents={available}
-          onClose={() => setEditor(null)}
-          onSaved={(id) => {
-            setSelected(id);
-            setEditor(null);
-            void refresh();
-          }}
-        />
-      )}
+      </AutomationBrowser>
       <AlertDialog
         open={!!deleting}
         onOpenChange={(open) => {
@@ -388,8 +416,8 @@ function AutomationList({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.spec.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the {deleting?.spec.board ? "trigger" : "schedule"} and its history. You can still open its
-              sessions from Home.
+              This removes the {deleting?.spec.board ? "trigger" : "schedule"} and its history. You can still open its sessions from
+              Home.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -405,6 +433,6 @@ function AutomationList({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </main>
+    </>
   );
 }

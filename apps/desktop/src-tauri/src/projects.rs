@@ -30,6 +30,7 @@ pub struct Project {
     /// The primary folder: where a new session runs, and the project's key.
     /// Canonicalized at attach time, so this is the only spelling of the path
     /// that ever reaches the index.
+    #[serde(deserialize_with = "crate::paths::plain")]
     pub path: String,
     /// Folder name as of attaching, or what the reader renamed it to. Cached so
     /// a project whose directory was since renamed or removed still has a label.
@@ -37,7 +38,7 @@ pub struct Project {
     /// Further source folders, never holding `path`. The agent may work in
     /// them beside the primary, and a session that ran in one lists under
     /// this project.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::paths::plain_all")]
     pub folders: Vec<String>,
     /// A preset icon name or a small PNG data URL. Older clients fall back to
     /// their default icon while keeping the project record readable.
@@ -58,6 +59,11 @@ pub struct Project {
     /// which moved every picker's rows on each pick; order is now the file's
     /// own, set by the reader in Settings.
     pub last_selected: String,
+    /// The primary folder's `origin` as `host/owner/repo`, which is how the
+    /// sidebar knows two machines hold the same project. Filled only on what
+    /// a client receives, read afresh each time; the saved file holds `null`.
+    #[serde(default)]
+    pub remote: Option<String>,
 }
 
 static PROJECTS_LOCK: Mutex<()> = Mutex::const_new(());
@@ -81,7 +87,7 @@ async fn canonical(path: &str) -> Result<String> {
 
     #[cfg(windows)]
     crate::skills::repair_project_links(&resolved).await?;
-    Ok(resolved.to_string_lossy().into_owned())
+    Ok(crate::paths::plain_path(&resolved.to_string_lossy()))
 }
 
 fn home() -> Result<PathBuf> {
@@ -95,7 +101,30 @@ fn home() -> Result<PathBuf> {
 /// most-recent-first, so that is simply where an existing list starts.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn list_projects() -> Result<Vec<Project>, Fail> {
-    Ok(read_json(&projects_path().await?).await?)
+    with_remotes(read_projects().await?).await
+}
+
+/// `projects.json` as saved, with `remote` left empty: the internal readers
+/// never need it, and a spawn should not wait on every project's git config.
+pub async fn read_projects() -> Result<Vec<Project>, Fail> {
+    let mut projects: Vec<Project> = read_json(&projects_path().await?).await?;
+    for project in &mut projects {
+        project.remote = None;
+    }
+    Ok(projects)
+}
+
+/// Fills each project's `remote` off the runtime, since a folder on a slow
+/// mount can hold a stat for seconds.
+async fn with_remotes(mut projects: Vec<Project>) -> Result<Vec<Project>, Fail> {
+    Ok(tokio::task::spawn_blocking(move || {
+        for project in &mut projects {
+            project.remote = crate::paths::project_remote(&project.path);
+        }
+        projects
+    })
+    .await
+    .context("could not read the projects' git remotes")?)
 }
 
 async fn projects_path() -> Result<std::path::PathBuf> {
@@ -117,7 +146,7 @@ pub async fn add_project(path: &str) -> Result<Vec<Project>, Fail> {
 
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
     let now = now_rfc3339();
 
     match projects.iter_mut().find(|p| p.path == path) {
@@ -131,12 +160,13 @@ pub async fn add_project(path: &str) -> Result<Vec<Project>, Fail> {
             pinned: false,
             space: None,
             last_selected: now,
+            remote: None,
         }),
     }
 
     write_projects(&projects).await?;
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 /// Detaches a project. Sessions that ran in it are untouched — they keep their
@@ -145,20 +175,21 @@ pub async fn add_project(path: &str) -> Result<Vec<Project>, Fail> {
 pub async fn remove_project(path: &str) -> Result<Vec<Project>, Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
 
     projects.retain(|p| p.path != path);
     write_projects(&projects).await?;
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 /// What the Edit project dialog saves: name, mark and folders, the first of
 /// `folders` becoming the primary. A changed primary changes the project's key;
 /// sessions that ran in the old one still list under it while that folder stays.
 ///
-/// A folder already in another project is refused rather than moved, since
-/// taking it would quietly move that project's sessions too.
+/// A folder may sit in several projects, another's primary included. Sessions
+/// stay with the project whose primary it is (see [`extra_folders_in`]). Only
+/// the primary itself stays unique, since it is the project's key.
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn update_project(
     path: &str,
@@ -181,19 +212,11 @@ pub async fn update_project(
 
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
     let Some(i) = projects.iter().position(|p| p.path == path) else {
         return Err(anyhow!("no such project: {path}").into());
     };
-    for (j, other) in projects.iter().enumerate() {
-        if j == i {
-            continue;
-        }
-        if let Some(taken) = wanted.iter().find(|f| other.holds(f)) {
-            return Err(anyhow!("{taken} is already in {}. Remove it there first.", other.name).into());
-        }
-    }
-
+    check_primary(&projects, i, &wanted[0])?;
     let project = &mut projects[i];
     let rest = wanted.split_off(1);
     let primary = wanted.remove(0);
@@ -204,7 +227,7 @@ pub async fn update_project(
     project.folders = rest;
     write_projects(&projects).await?;
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 /// Updates the mark without touching the project's name or source folders.
@@ -216,7 +239,7 @@ pub async fn set_project_appearance(
 ) -> Result<(), Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
     let project = projects
         .iter_mut()
         .find(|p| p.path == path)
@@ -272,16 +295,16 @@ fn validate_project_icon(icon: Option<&str>) -> Result<()> {
 pub async fn set_project_pinned(path: &str, pinned: bool) -> Result<Vec<Project>, Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
     let Some(project) = projects.iter_mut().find(|p| p.path == path) else {
-        return Ok(projects);
+        return with_remotes(projects).await;
     };
     if project.pinned != pinned {
         project.pinned = pinned;
         write_projects(&projects).await?;
     }
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 impl Project {
@@ -290,19 +313,30 @@ impl Project {
         std::iter::once(self.path.as_str()).chain(self.folders.iter().map(String::as_str))
     }
 
-    fn holds(&self, folder: &str) -> bool {
-        self.all_folders().any(|f| {
-            #[cfg(windows)]
-            { crate::git::same_path(Path::new(f), Path::new(folder)) }
-            #[cfg(not(windows))]
-            { f == folder }
-        })
+    fn is_primary(&self, folder: &str) -> bool {
+        #[cfg(windows)]
+        { crate::git::same_path(Path::new(&self.path), Path::new(folder)) }
+        #[cfg(not(windows))]
+        { self.path == folder }
+    }
+}
+
+/// Refuses a primary that another project already has. Every write and the
+/// sidebar find a project by its primary, so two sharing one could no longer
+/// be told apart: removing one would remove both.
+fn check_primary(projects: &[Project], editing: usize, primary: &str) -> Result<()> {
+    match projects.iter().enumerate().find(|(j, p)| *j != editing && p.is_primary(primary)) {
+        Some((_, other)) => bail!("{primary} is already the primary folder of {}. Keep it as an extra folder here.", other.name),
+        None => Ok(()),
     }
 }
 
 /// Every folder of the project holding `cwd` except the one the agent runs
 /// in. Matched on path components, so a worktree inside a folder counts as it
 /// and `/x/app` never claims `/x/app2`; the deepest folder wins where they nest.
+/// A folder held by two projects belongs to the one whose primary it is, then
+/// to the smaller project path. `projectOf` breaks ties the same way, so the
+/// sidebar and the agent never disagree whatever order each lists projects in.
 pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
     #[cfg(windows)]
     let cwd = crate::git::resolved(Path::new(cwd));
@@ -315,7 +349,12 @@ pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
             #[cfg(not(windows))]
             { Path::new(cwd).starts_with(f) }
         })
-        .max_by_key(|(_, f)| f.len());
+        .max_by(|(a, f), (b, g)| {
+            f.len()
+                .cmp(&g.len())
+                .then((*f == a.path).cmp(&(*g == b.path)))
+                .then(b.path.cmp(&a.path))
+        });
     let Some((project, home)) = found else { return Vec::new() };
     project.all_folders().filter(|f| *f != home).map(str::to_string).collect()
 }
@@ -323,7 +362,7 @@ pub fn extra_folders_in(projects: &[Project], cwd: &str) -> Vec<String> {
 /// [`extra_folders_in`] over the projects file. An unreadable file is no extra
 /// folders, never a refused spawn.
 pub async fn extra_folders(cwd: &str) -> Vec<String> {
-    let mut folders = list_projects().await.map(|projects| extra_folders_in(&projects, cwd)).unwrap_or_default();
+    let mut folders = read_projects().await.map(|projects| extra_folders_in(&projects, cwd)).unwrap_or_default();
     if let Some(shared) = crate::atoms::shared_folder_for(cwd).await.filter(|path| !folders.contains(path)) {
         folders.push(shared);
     }
@@ -337,7 +376,7 @@ pub async fn extra_folders(cwd: &str) -> Vec<String> {
 pub async fn set_last_selected_project(path: &str) -> Result<(), Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
 
     let Some(project) = projects.iter_mut().find(|p| p.path == path) else {
         return Ok(());
@@ -355,18 +394,18 @@ pub async fn set_last_selected_project(path: &str) -> Result<(), Fail> {
 pub async fn set_project_space(path: &str, space: Option<String>) -> Result<Vec<Project>, Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
 
     // By index, not `iter_mut().find()`: the borrow checker will not let the
     // not-found arm hand the list back while a mutable borrow of it is alive.
     let Some(i) = projects.iter().position(|p| p.path == path) else {
-        return Ok(projects);
+        return with_remotes(projects).await;
     };
 
     projects[i].space = normalize_space(space);
     write_projects(&projects).await?;
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 /// Steps a project `delta` places in the order every picker draws. Past either
@@ -375,13 +414,13 @@ pub async fn set_project_space(path: &str, space: Option<String>) -> Result<Vec<
 pub async fn move_project(path: &str, delta: isize) -> Result<Vec<Project>, Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
 
     if move_by(&mut projects, path, delta) {
         write_projects(&projects).await?;
     }
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 /// The edit [`move_project`] makes, split from the file so it can be tested.
@@ -434,7 +473,7 @@ fn retag(projects: &mut [Project], from: &str, to: Option<String>) -> bool {
 pub async fn retag_space(from: &str, to: Option<String>) -> Result<Vec<Project>, Fail> {
     let _guard = PROJECTS_LOCK.lock().await;
     let _across = crate::store::lock_across_processes("projects.json").await;
-    let mut projects = list_projects().await?;
+    let mut projects = read_projects().await?;
 
     // A space nobody had filled yet carries no tag, so changing nothing is the
     // ordinary path for renaming one — and a rewrite that moves no value is one
@@ -443,7 +482,7 @@ pub async fn retag_space(from: &str, to: Option<String>) -> Result<Vec<Project>,
         write_projects(&projects).await?;
     }
 
-    Ok(projects)
+    with_remotes(projects).await
 }
 
 // ── attaching from GitHub ─────────────────────────────────────────────────────
@@ -521,7 +560,7 @@ pub async fn github_repos() -> Result<Vec<GithubRepo>, PrUnavailable> {
 /// Lowercased `owner/name` → where that repo already lives here. Attached
 /// projects are read first and win, being the copy the reader chose.
 async fn local_copies(home: &Path) -> HashMap<String, String> {
-    let mut dirs: Vec<String> = list_projects()
+    let mut dirs: Vec<String> = read_projects()
         .await
         .unwrap_or_default()
         .into_iter()
@@ -643,6 +682,7 @@ fn repo_name(slug: &str) -> Option<&str> {
 async fn clone(slug: &str, dir: &Path, sink: &Sink) -> Result<(), String> {
     let bin = binpath::gh().await.ok_or(github::NO_CLI)?;
     let mut command = binpath::command(bin);
+    crate::provider_connections::configure(&mut command, None).await;
     let mut child = command
         .args(["repo", "clone", slug])
         .arg(dir)
@@ -727,6 +767,7 @@ mod tests {
             pinned: false,
             space: space.map(Into::into),
             last_selected: "2026-08-01T00:00:00Z".into(),
+            remote: None,
         }
     }
 
@@ -747,6 +788,40 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_folder_belongs_to_the_project_whose_primary_it_is() {
+        let mut borrower = filed("/x/b", None);
+        borrower.folders = vec!["/x/a".into()];
+        let mut owner = filed("/x/a", None);
+        owner.folders = vec!["/x/docs".into()];
+
+        for projects in [vec![borrower.clone(), owner.clone()], vec![owner, borrower]] {
+            assert_eq!(extra_folders_in(&projects, "/x/a/src"), ["/x/docs"]);
+            assert_eq!(extra_folders_in(&projects, "/x/b"), ["/x/a"]);
+        }
+    }
+
+    #[test]
+    fn a_folder_shared_by_extras_goes_to_the_smaller_project_path() {
+        let mut first = filed("/x/a", None);
+        first.folders = vec!["/x/shared".into()];
+        let mut second = filed("/x/b", None);
+        second.folders = vec!["/x/shared".into()];
+
+        for projects in [vec![first.clone(), second.clone()], vec![second, first]] {
+            assert_eq!(extra_folders_in(&projects, "/x/shared"), ["/x/a"]);
+        }
+    }
+
+    #[test]
+    fn a_primary_stays_unique() {
+        let projects = vec![filed("/x/a", None), filed("/x/b", None)];
+
+        assert!(check_primary(&projects, 1, "/x/a").is_err());
+        assert!(check_primary(&projects, 0, "/x/a").is_ok());
+        assert!(check_primary(&projects, 1, "/x/c").is_ok());
+    }
+
+    #[test]
     fn a_project_written_before_folders_existed_still_reads() {
         let project: Project = serde_json::from_str(
             r#"{"path":"/a","name":"a","space":null,"lastSelected":"2026-08-01T00:00:00Z"}"#,
@@ -756,6 +831,19 @@ mod tests {
         assert!(project.folders.is_empty());
         assert!(!project.pinned);
         assert_eq!(project.icon, None);
+        assert_eq!(project.remote, None);
+    }
+
+    #[test]
+    fn a_windows_record_saved_with_the_verbatim_prefix_reads_back_plain() {
+        let project: Project = serde_json::from_str(
+            r#"{"path":"\\\\?\\C:\\Users\\Mengde\\carbon\\ade","name":"ade",
+                "folders":["\\\\?\\UNC\\nas\\share\\docs"],"lastSelected":"2026-08-01T00:00:00Z"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(project.path, r"C:\Users\Mengde\carbon\ade");
+        assert_eq!(project.folders, [r"\\nas\share\docs"]);
     }
 
     #[test]

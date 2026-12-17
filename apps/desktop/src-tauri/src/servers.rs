@@ -271,7 +271,7 @@ async fn refresh_releases(fresh: Duration) -> Result<(), String> {
     }
     let read = async {
         let list: Vec<Value> = crate::http()
-            .get("https://api.github.com/repos/matthieu-pm/carbonhq/releases?per_page=100")
+            .get("https://api.github.com/repos/carbonhq-labs/cloud-ade/releases?per_page=100")
             .header("User-Agent", "carbon")
             .timeout(Duration::from_secs(10))
             .send()
@@ -312,6 +312,12 @@ pub(crate) fn announce() {
         let _ = sink.emit("servers_changed", snapshot());
         let _ = sink.emit("local_server_changed", local_server());
     }
+}
+
+/// Use the pairing name when this computer is a transfer destination.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn local_machine_name() -> Result<String, String> {
+    tokio::task::spawn_blocking(carbon_proto::machine_name).await.map_err(|e| e.to_string())
 }
 
 /// This Mac's server, as the remote ones are drawn.
@@ -1100,13 +1106,9 @@ pub async fn run_gh_login(server: Option<String>) -> Result<(), String> {
 const GH_LOGIN: &str = "gh auth login --hostname github.com --git-protocol https --web";
 
 async fn run_on_server(server: &str, command: &str) -> Result<(), String> {
-    let target = conns()
-        .iter()
-        .find(|c| c.saved.id == server)
-        .ok_or("no such server")?
-        .saved
-        .ssh
-        .clone()
+    let saved = conns().iter().find(|c| c.saved.id == server)
+        .ok_or("no such server")?.saved.clone();
+    let target = saved.ssh
         .ok_or("This server was added by address, so there is no login to open. Run the command on it yourself.")?;
     crate::apps::run_in_terminal(&ssh::terminal_line(&target, command), "").await
 }

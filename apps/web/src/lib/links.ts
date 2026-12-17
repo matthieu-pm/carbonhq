@@ -12,4 +12,4 @@ export const INSTALL_LINE = "curl -fsSL https://carbonhq.sh/install.sh | sh";
 
 /// What the nav shows when GitHub cannot be asked. Bump it now and then so a
 /// rate-limited render does not undercount by much.
-export const STARS_FALLBACK = 58;
+export const STARS_FALLBACK = 0;

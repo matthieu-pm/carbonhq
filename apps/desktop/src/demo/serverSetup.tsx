@@ -18,6 +18,7 @@ import Rail from "@/components/layout/Rail";
 import NavButtons from "@/components/layout/NavButtons";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import DemoThemeBar from "@/demo/ThemeBar";
+import { useUpdater } from "@/hooks/useUpdater";
 import { useIntegrations } from "@/hooks/useIntegrations";
 import { cn } from "@/lib/utils";
 import type {
@@ -350,6 +351,11 @@ function authOptions(harness: Harness, provider: string | null): AuthOption[] {
 /// The commands one server answers, local or remote alike.
 async function core(cmd: string, a: Record<string, unknown>, server: string): Promise<unknown> {
   switch (cmd) {
+    case "agent_records_reading":
+      return false;
+    case "subscription_usage":
+      return [{ harness: "codex", plan: "Pro", checkedAt: new Date().toISOString(),
+        windows: [{ label: "Weekly", remainingPercent: server === "local" ? 69 : 31, resetsAt: new Date(Date.now() + 259200000).toISOString() }] }];
     case "agent_accounts":
       await pause(STEP / 2);
       return accountsOn(server);
@@ -424,11 +430,15 @@ const REPOS: GithubRepo[] = [
 
 /// Servers whose `gh` is signed in. The Terminal sign-in lands at once here.
 const ghSignedIn = new Set<string>();
+let cloudClaudeLabel: string | null = null;
+const disabledLogins = new Set<string>();
 
 mockIPC(
   async (cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     switch (cmd) {
+      case "check_update":
+        return null;
       case "list_servers":
         return servers;
       case "add_server": {
@@ -523,6 +533,25 @@ mockIPC(
       case "run_server_login":
         await pause(STEP / 2);
         signIn(String(a.server), a.harness as Harness, (a.provider as string) ?? null, String(a.auth), true);
+        return null;
+      case "open_login_terminal":
+        signIn("local", a.harness as Harness, a.harness === "pi" ? "openai" : a.harness === "fx" ? "codex" : null, "oauth", true);
+        return null;
+      case "cloud_login_settings":
+        return { disabled: [...disabledLogins], codex: true, claude: false };
+      case "set_cloud_login_enabled":
+        if (a.enabled) disabledLogins.delete(String(a.id));
+        else disabledLogins.add(String(a.id));
+        return null;
+      case "cloud_claude_label":
+        return cloudClaudeLabel;
+      case "connect_cloud_claude":
+        await pause(STEP);
+        if (takeFail()) throw "Claude Code couldn’t verify this token.";
+        cloudClaudeLabel = String(a.label).trim() || "Claude subscription";
+        return cloudClaudeLabel;
+      case "forget_cloud_claude":
+        cloudClaudeLabel = null;
         return null;
       case "run_gh_login":
         await pause(STEP / 2);
@@ -827,6 +856,16 @@ const GROUPS: { title: string; scenarios: Scenario[] }[] = [
   {
     title: "Accounts",
     scenarios: [
+      {
+        id: "accounts-cloud", label: "Cloud connections", tab: "accounts",
+        setup: () => {
+          const id = "cloud-demo";
+          servers = [serverInfo({ id, name: "Cloud demo", url: "cloud://demo" })];
+          cloudClaudeLabel = "Demo";
+          accounts.set(id, [...localAccounts(), agent("vibe", "Mistral Vibe", [account("Mistral", "logged_out")])]
+            .map((a) => ({ ...a, installed: true, accounts: REMOTE_LOGINS[a.harness]?.() ?? a.accounts })));
+        },
+      },
       { id: "accounts-mac", label: "This Mac, a server added", tab: "accounts", setup: setUpVps },
       {
         id: "accounts-remote",
@@ -873,6 +912,7 @@ function Demo() {
   const [tab, setTab] = useState<SettingsTab>(SCENARIOS[0].tab);
   const fail = useFailNext();
   const integrations = useIntegrations(false);
+  const updater = useUpdater();
   // Remembered across reloads, since every edit reloads the page.
   const [barShown, setBarShown] = useState(() => localStorage.getItem("demo.serverSetup.bar") !== "hidden");
   const showBar = (shown: boolean) => {
@@ -969,11 +1009,13 @@ function Demo() {
             panelSide="right"
             onPanelSideChange={() => {}}
             integrations={integrations}
-            updateStatus={null}
-            updateManual="idle"
+            updateStatus={updater.status}
+            updateManual={updater.manual}
             updateBlocked={false}
-            onCheckUpdates={() => {}}
+            onCheckUpdates={updater.checkNow}
             onInstallUpdate={() => {}}
+            updateChannel={updater.channel}
+            onBetaUpdatesChange={updater.setBetaUpdates}
             cwd={picked.scenario.cwd ?? "/Users/you/code/carbon"}
           />
           {picked.scenario.attach && (

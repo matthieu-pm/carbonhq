@@ -366,6 +366,7 @@ export default function IssuesView({
           <IssueTrackerChips tracker={tracker} onPick={pickTracker} />
         </div>
 
+        <div className="mx-3 overflow-y-auto"></div>
         <Connect
           tracker={tracker}
           connected={connected}
@@ -394,6 +395,7 @@ export default function IssuesView({
             place the app says a second tracker exists, and pressing it is how
             somebody finds that out. */}
         <IssueTrackerChips tracker={tracker} onPick={pickTracker} className="mr-1" />
+
 
         {SCOPES[tracker].map((scope) => (
           // Chips rather than a menu, because these are the two questions worth
@@ -552,6 +554,7 @@ export default function IssuesView({
           the window's: with the pane open the list is narrow in a wide window,
           and viewport breakpoints kept every chip and left the title a letter. */}
       <div ref={listRef} className="@container min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+
         {/* **Nothing is read until a repository is picked**, and that is the
             GitHub half's own resting state rather than a failure: an issue
             number means nothing without one, and reading every attached project

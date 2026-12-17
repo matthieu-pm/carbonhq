@@ -1,4 +1,4 @@
-import type { ApprovalPolicy, Harness } from "@/types/events";
+import type { ApprovalPolicy, Effort, Harness } from "@/types/events";
 
 export type Schedule = {
   frequency: "once" | "daily" | "weekdays" | "weekly" | "interval";
@@ -18,6 +18,8 @@ export type Spec = {
   model: string;
   schedule: Schedule;
   stance: ApprovalPolicy;
+  /** `null` runs at the agent's default. */
+  effort?: Effort | null;
   /** Present when Board messages start the runs; the schedule is then parked. */
   board?: BoardTrigger | null;
 };
@@ -90,6 +92,12 @@ export type Run = {
 };
 export type Inventory = { automations: Automation[]; runs: Run[] };
 
+/** What "Automate this session" opens the editor with. */
+export type Prefill = { spec: Partial<Spec>; sessionId: string };
+
+/** `draft_automation`'s answer: the drafted prompt, or why not and the first prompt instead. */
+export type Draft = { prompt: string | null; firstPrompt: string; error: string | null };
+
 export const frequencies = {
   once: "Once",
   interval: "Repeating",
@@ -155,4 +163,15 @@ export function stamp(instant: string, timeZone: string) {
     // The server can have newer IANA zone data than the webview.
     return date.toISOString();
   }
+}
+
+export function scheduleSummary(schedule: Schedule) {
+  const { frequency, time, timezone, weekday, date, every } = schedule;
+  const [hour, minute] = time.split(":");
+  const clock = hour && minute ? (Number(hour) % 12 || 12) + ":" + minute + (Number(hour) < 12 ? " AM" : " PM") : "…";
+  const prefix = {
+    once: date || "Choose a date", daily: "Every day", weekdays: "Weekdays",
+    weekly: weekdays[weekday ?? 0] + "s", interval: "Every " + duration(every ?? 60) + " starting",
+  }[frequency];
+  return prefix + " at " + clock + " " + timezone;
 }

@@ -9,7 +9,7 @@
 
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { emit as tauriEmit, listen as tauriListen, type Event, type UnlistenFn } from "@tauri-apps/api/event";
-import { isAbsolutePath, isRemotePath, isWindowsPath, REMOTE_SCHEME, splitMachinePath, WINDOWS_REMOTE_SCHEME } from "@/lib/paths";
+import { isAbsolutePath, isRemotePath, isWindowsPath, REMOTE_SCHEME, splitMachinePath, stripVerbatim, WINDOWS_REMOTE_SCHEME } from "@/lib/paths";
 import { IS_WINDOWS } from "@/lib/platform";
 
 /// `"local"` for the in-process core, an id from `servers.json` for a remote one.
@@ -36,6 +36,10 @@ export const serverOfPath = (path: string): ServerId => splitPath(path).server;
 
 /// What a reader sees: the path as its own machine spells it.
 export const displayPath = (path: string): string => splitPath(path).path;
+
+/// `displayPath` for drawing alone, without Windows' `\\?\` prefix. Never send it
+/// back: an older server keys its records on the prefixed spelling.
+export const readablePath = (path: string): string => stripVerbatim(displayPath(path));
 
 /// `path` as the frontend keys it on `server`. Relative and already-qualified
 /// paths come back untouched.
@@ -87,6 +91,7 @@ function qualifyRecord(value: unknown, server: ServerId): unknown {
 /// Commands whose answer names project or session paths. A remote answer to one
 /// is qualified before any caller sees it.
 const QUALIFIED = new Set([
+  "list_worktrees",
   "list_projects",
   "add_project",
   "github_repos",
@@ -105,6 +110,8 @@ const QUALIFIED = new Set([
   "set_session_flags",
   "get_session_by_id",
   "fork_session",
+  "restore_continuation",
+  "switch_session_agent",
   "send_msg",
   "read_file",
 ]);
@@ -141,10 +148,10 @@ function unwrapArgs(args: Rec): { args: Rec; server: ServerId | null } {
   return { args: out, server };
 }
 
-/// Commands that name a session but act on this Mac — its browser tabs, its
-/// banners, the island's pick — and so never follow the session to its server.
+/// Commands that name a session but act on this Mac — its browser tabs and
+/// banners — and so never follow the session to its server.
 const onThisMac = (cmd: string): boolean =>
-  cmd.startsWith("browser_") || cmd === "notify_session" || cmd === "set_app_selection";
+  cmd.startsWith("browser_") || cmd === "notify_session";
 
 /// What the app answers itself: the browser, dictation, banners, the updater,
 /// the server list, opening apps and terminals. Every other local command goes
@@ -155,6 +162,10 @@ export const APP_COMMANDS = new Set([
   "list_font_families",
   "list_servers",
   "local_server",
+  "local_machine_name",
+  "onboarding_complete",
+  "mac_provider_connection",
+  "github_device_login",
   "add_server",
   "remove_server",
   "reconnect_servers",
@@ -184,6 +195,7 @@ export const APP_COMMANDS = new Set([
   "save_powerpoint_file",
   "save_svg_file",
   "save_canvas_binary",
+  "save_chat_file",
   "browser_open",
   "browser_tabs",
   "browser_history",
@@ -209,20 +221,6 @@ export const APP_COMMANDS = new Set([
   "dismiss_quit",
   "list_open_apps",
   "open_in_app",
-  "configure_island",
-  "island_running",
-  "set_app_selection",
-  "island_done",
-  "island_prefs",
-  "set_island_pref",
-  "island_panel",
-  "island_dictation",
-  "island_ink_snapshot",
-  "island_ink_save",
-  "island_capture_start",
-  "island_capture_image",
-  "island_capture_save",
-  "island_capture_cancel",
   "open_login_terminal",
   "run_agent_login",
   "update_agent_in_terminal",
@@ -247,6 +245,9 @@ export async function invoke<T>(cmd: string, args?: Rec, server?: ServerId): Pro
   const unwrapped = cmd.startsWith("terminal_") ? { args: args ?? {}, server: null } : unwrapArgs(args ?? {});
   const sessionId = typeof unwrapped.args.sessionId === "string" ? unwrapped.args.sessionId : null;
   const target = server ?? unwrapped.server ?? (onThisMac(cmd) ? LOCAL : serverOfSession(sessionId));
+  if (cmd === "save_chat_file" && (browser || target !== LOCAL)) {
+    throw new Error("Chat files can only be saved on this device.");
+  }
   // A new session's first send routes by its cwd; this is where its id learns
   // its server.
   if (sessionId && unwrapped.server) noteSession(sessionId, unwrapped.server);

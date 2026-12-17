@@ -37,6 +37,20 @@ export default function QuitDialog() {
     return () => void unlisten.then((f) => f());
   }, []);
 
+  // Windows hides the native menu bar, and its Ctrl+Q accelerator never fires
+  // from the webview after that. Opening here rather than asking the backend
+  // keeps a second press from tripping its quit-without-asking escape hatch.
+  useEffect(() => {
+    if (!IS_WINDOWS_DESKTOP) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.key.toLowerCase() !== "q") return;
+      e.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <AlertDialog
       open={open}
@@ -62,7 +76,7 @@ export default function QuitDialog() {
           <AlertDialogTitle>Quit Carbon?</AlertDialogTitle>
           <AlertDialogDescription>
             {IS_WINDOWS_DESKTOP
-              ? "Hide to tray keeps Island available. Quit leaves sessions and terminals running. Quit completely stops them."
+              ? "Hide to tray keeps Carbon running in the background. Quit leaves sessions and terminals running. Quit completely stops them."
               : "Sessions and terminals keep running in the background. Quit completely stops local sessions and your terminal tabs."}
           </AlertDialogDescription>
           {stopError && <p role="alert" className="text-sm text-destructive">{stopError}</p>}

@@ -19,13 +19,12 @@ macro_rules! fail {
 }
 
 pub mod accounts;
+mod provider_connections;
 pub mod message_edit;
 pub mod subscription_usage;
 pub mod agent_updates;
 pub mod analytics;
 pub mod apps;
-#[cfg(all(feature = "desktop", windows))]
-mod island_windows;
 #[cfg(all(feature = "desktop", windows))]
 mod windows_window;
 pub mod attachments;
@@ -80,6 +79,8 @@ pub mod events;
 pub mod files;
 #[cfg(feature = "desktop")]
 pub mod fonts;
+mod continuation;
+mod machine_usage;
 pub mod git;
 pub mod github;
 #[path = "harness/harness.rs"]
@@ -98,6 +99,7 @@ pub(crate) mod pr_watch;
 pub mod recovery;
 pub mod secrets;
 pub mod drafts;
+pub mod paths;
 pub mod projects;
 pub mod mcp_servers;
 pub mod mcp_mentions;
@@ -122,6 +124,8 @@ pub mod machines;
 pub mod wake;
 #[cfg(feature = "desktop")]
 pub mod servers;
+#[cfg(feature = "desktop")]
+mod onboarding;
 pub mod session;
 pub mod worktree_setup;
 pub mod share;
@@ -263,9 +267,9 @@ async fn send_msg(
     branch: Option<&str>,
     use_worktree: bool,
     worktree_name: Option<&str>,
-    // A draft `carbon draft new --base` saved, opened and sent from the
-    // composer. `None` for everything else the composer sends.
+    // The selected starting ref, or a session id saved by `carbon draft new --base`.
     base_ref: Option<&str>,
+    existing_worktree: Option<&str>,
     is_new_session: bool,
     // Steer or queue, for a prompt sent while a turn runs. Optional so the iOS
     // app and older clients still send; absent keeps each harness's default.
@@ -279,6 +283,14 @@ async fn send_msg(
     if !harness.names_a_cli() {
         fail!("invalid harness");
     }
+
+    // A projectless task needs a stable working directory of its own on resume.
+    let scratch;
+    let cwd = if is_new_session && cwd.is_empty() {
+        let Ok(id) = uuid::Uuid::parse_str(session_id) else { fail!("Invalid task id."); };
+        scratch = store::app_subdir(&format!("tasks/{id}")).await?;
+        scratch.to_str().ok_or_else(|| anyhow::anyhow!("Invalid task folder."))?
+    } else { cwd };
 
     // Reported here rather than inside `SessionManager::send_msg`, which is the
     // chokepoint for *prompts* and not for people: the orchestration socket
@@ -297,6 +309,15 @@ async fn send_msg(
     let base_ref = match base_ref {
         Some(base) if is_new_session => Some(orchestration::resolve_base(base, cwd).await?),
         _ => None,
+    };
+
+    let checkout = match (existing_worktree, use_worktree) {
+        (Some(path), false) if is_new_session && worktree_name.is_none() && base_ref.is_none() =>
+            session::Checkout::Existing(path),
+        (Some(_), _) => fail!("An existing worktree is only valid for a new task without a base."),
+        (None, true) => session::Checkout::New { name: worktree_name, base: base_ref.as_deref() },
+        (None, false) if base_ref.is_some() => fail!("A base ref needs a new worktree."),
+        (None, false) => session::Checkout::Current,
     };
 
     let canvas_target = canvas_prompt.as_ref().map(|canvas| serde_json::json!(&canvas.target).to_string());
@@ -320,13 +341,7 @@ async fn send_msg(
             fast,
             cwd,
             branch,
-            use_worktree,
-            worktree_name,
-            // The composer offers no base ref of its own: a worktree session
-            // created there is one the reader is starting fresh, and the picker
-            // hides the branch list in worktree mode because `-w` would not
-            // honour it. Only a draft carrying one hands it through.
-            base_ref.as_deref(),
+            checkout,
             is_new_session,
             // The composer never has a parent, and its prompts are the user's
             // own; only the orchestration socket sets either — or hides one.
@@ -346,9 +361,7 @@ async fn send_msg(
             if let Some(snapshot) = outcome.snapshot.as_mut() { snapshot.index_item = item; }
         }
     }
-    // The new entry rides back to the caller alone, so every other client — the
-    // app beside an Island or a phone that started it — hears of it as `carbon new`'s
-    // sessions are heard of. The caller's own copy replaces itself.
+    // Only the caller receives the snapshot. Other clients need the new index entry too.
     if let Some(snap) = &outcome.snapshot {
         sink.emit(orchestration::SESSION_CREATED, &snap.index_item).ok();
     }
@@ -647,7 +660,11 @@ async fn worktree_disposition(session_id: &str) -> Result<git::WorktreeDispositi
 
     let path = store::worktree_path(&item.project_path, item.worktree_name.as_deref().unwrap());
 
-    Ok(git::worktree_disposition(&path, &item.project_path).await)
+    let mut disposition = git::worktree_disposition(&path, &item.project_path).await;
+    if disposition.locked_by.is_none() && session::shared_worktree(&item).await? {
+        disposition.locked_by = Some("Another task is using this worktree.".into());
+    }
+    Ok(disposition)
 }
 
 /// Deletes the session's worktree and its branch, and moves the session to its
@@ -899,9 +916,7 @@ async fn mark_session_read(
     sink: Sink,
 ) -> Result<Option<SessionStatus>, Fail> {
     let next = manager().mark_read(session_id, read).await?;
-    // The island and the phone keep their own unread marks and hear of a read
-    // only here. Unread is not echoed: the app's listener reads `completed` as a
-    // turn finishing and would announce it.
+    // Sync reads with the phone. Echoing unread would announce another completion.
     if next == Some(SessionStatus::Idle) {
         let event = session::SessionStatusEvent {
             session_id: session_id.to_string(),
@@ -986,7 +1001,6 @@ pub fn run() {
     let state = tauri_plugin_window_state::Builder::new();
     #[cfg(windows)]
     let state = state
-        .with_denylist(&["island", "island-capture", "island-ink"])
         .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -1016,10 +1030,7 @@ pub fn run() {
         })
         .setup(move |app| {
             #[cfg(windows)]
-            {
-                windows_window::install(app.handle(), activation)?;
-                island_windows::init(app.handle().clone());
-            }
+            windows_window::install(app.handle(), activation)?;
             // Chromium first: it patches NSApp and starts its pump, and every
             // window already exists here for it to parent a view into.
             #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
@@ -1028,6 +1039,8 @@ pub fn run() {
             trackpad::watch(app.handle());
             #[cfg(unix)]
             cli::install();
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            apps::retire_legacy_companion();
             // Dictations kept past a failure. Pruning on write alone left the
             // last one on disk forever, since nothing else sweeps them and a
             // reader who gives up after one failure writes no more.
@@ -1099,6 +1112,12 @@ pub fn run() {
             // the two lists together.
             servers::list_servers,
             servers::local_server,
+            servers::local_machine_name,
+            onboarding::onboarding_complete,
+            #[cfg(target_os = "macos")]
+            provider_connections::mac_provider_connection,
+            #[cfg(target_os = "macos")]
+            provider_connections::github_device_login,
             servers::add_server,
             servers::remove_server,
             servers::reconnect_servers,
@@ -1130,6 +1149,7 @@ pub fn run() {
             markdown_export::save_powerpoint_file,
             markdown_export::save_svg_file,
             markdown_export::save_canvas_binary,
+            markdown_export::save_chat_file,
             browser_open,
             #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
             cef::browser_tabs,
@@ -1173,28 +1193,6 @@ pub fn run() {
             apps::list_open_apps,
             fonts::list_font_families,
             apps::open_in_app,
-            apps::configure_island,
-            apps::island_running,
-            apps::set_app_selection,
-            apps::island_done,
-            apps::island_prefs,
-            apps::set_island_pref,
-            #[cfg(windows)]
-            island_windows::island_panel,
-            #[cfg(windows)]
-            island_windows::island_dictation,
-            #[cfg(windows)]
-            island_windows::island_ink_snapshot,
-            #[cfg(windows)]
-            island_windows::island_ink_save,
-            #[cfg(windows)]
-            island_windows::island_capture_start,
-            #[cfg(windows)]
-            island_windows::island_capture_image,
-            #[cfg(windows)]
-            island_windows::island_capture_save,
-            #[cfg(windows)]
-            island_windows::island_capture_cancel,
             apps::open_login_terminal,
             accounts::run_agent_login,
             agent_updates::update_agent_in_terminal,

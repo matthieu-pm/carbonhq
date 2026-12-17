@@ -435,7 +435,7 @@ export type AgentUpdate = { harness: Harness, label: string, current: string, la
 /**
  * A browser annotation as the transcript keeps it.
  */
-export type Annotation = { note: string, url: string, title: string, target: AnnotationTarget, rect: AnnotationRect, 
+export type Annotation = { note: string, url: string, title: string, target: AnnotationTarget, rect: AnnotationRect, source?: AnnotationSource, 
 /**
  * Its crop, as an index into the message's `images`. An index rather than
  * a second `ImageRef`, so the fork's path rewrite and the remote file
@@ -448,12 +448,23 @@ image: number | null, };
  * A browser annotation as the composer sends it: the crop is still a file
  * on the machine that took it.
  */
-export type AnnotationInput = { note: string, url: string, title: string, target: AnnotationTarget, rect: AnnotationRect, imagePath: string | null, };
+export type AnnotationInput = { note: string, url: string, title: string, target: AnnotationTarget, rect: AnnotationRect, source?: AnnotationSource, imagePath: string | null, };
 
 /**
  * Where an annotation sat, in CSS pixels of the viewport it was made in.
  */
 export type AnnotationRect = { x: number, y: number, width: number, height: number, };
+
+/**
+ * Where the annotated element comes from in the page's own source, read off
+ * what its dev build exposes and never guessed. `file` is repo-relative once
+ * delivered when the path lies in the session's repository.
+ */
+export type AnnotationSource = { file: string, line: number | null, column: number | null, 
+/**
+ * The component that rendered the element, then up to three owners.
+ */
+components: Array<string>, };
 
 /**
  * What one browser annotation points at.
@@ -501,7 +512,14 @@ transcription: TranscriptionSettings,
  * Whether this Mac serves itself through a quick tunnel. Here because
  * Rust starts it at launch, before any webview exists to ask.
  */
-remoteAccess: boolean, pagesEnabled: boolean, };
+remoteAccess: boolean, 
+/**
+ * Whether the token ledger may read Claude Code's and Codex's own session
+ * records. `None` is never answered and reads as no: Carbon reads nothing
+ * from those folders until the reader agrees. Here because the server
+ * counts tokens, a headless one included, with no webview to ask.
+ */
+readAgentRecords: boolean | null, pagesEnabled: boolean, };
 
 /**
  * Permission stance a session *runs under*, in roughly increasing order of
@@ -607,7 +625,7 @@ export type BranchList = {
 /**
  * `None` on a detached HEAD, and for a directory that isn't a repo.
  */
-current: string | null, branches: Array<string>, worktreeBases: Array<string>,
+current: string | null, branches: Array<string>, worktreeBases: Array<string>, 
 /**
  * The default worktree base. Without a remote the session starts at HEAD.
  */
@@ -1658,7 +1676,7 @@ replies: Array<PrComment>, };
  * what became of it" and nothing else, so carrying checks, comments and review
  * threads for every session in the list would be payload nobody reads.
  */
-export type PrMark = { number: number, 
+export type PrMark = { number: number, title?: string, author?: string, avatarUrl?: string, additions?: number, deletions?: number,
 /**
  * The branch it was opened from — what the caller matches a session by.
  */
@@ -1740,7 +1758,13 @@ space: string | null,
  * which moved every picker's rows on each pick; order is now the file's
  * own, set by the reader in Settings.
  */
-lastSelected: string, };
+lastSelected: string, 
+/**
+ * The primary folder's `origin` as `host/owner/repo`, which is how the
+ * sidebar knows two machines hold the same project. Filled only on what
+ * a client receives, read afresh each time; the saved file holds `null`.
+ */
+remote: string | null, };
 
 /**
  * How a prompt sent while a turn runs should land (#402). Absent on the wire
@@ -2114,14 +2138,8 @@ forkFrom: string | null,
 /**
  * The id the harness knows this session by, where that is not our own.
  *
- * Claude Code adopts the id the frontend mints, so this stays `None` there
- * and the two questions never come apart. `codex app-server` mints its own
- * thread id and hands it back from `thread/start`, so a Codex session has
- * two ids and this is the mapping between them.
- *
- * Ours stays primary — it keys the index, the log filename, the
- * attachments directory and every `carbon` address, and all of those are
- * written *before* the child answers. This is read by resume alone.
+ * Some agents mint this on launch. For agents that accept a supplied id,
+ * a switch back needs a fresh one to avoid reopening an earlier thread.
  */
 threadId: string | null, 
 /**
@@ -2289,14 +2307,8 @@ forkFrom: string | null,
 /**
  * The id the harness knows this session by, where that is not our own.
  *
- * Claude Code adopts the id the frontend mints, so this stays `None` there
- * and the two questions never come apart. `codex app-server` mints its own
- * thread id and hands it back from `thread/start`, so a Codex session has
- * two ids and this is the mapping between them.
- *
- * Ours stays primary — it keys the index, the log filename, the
- * attachments directory and every `carbon` address, and all of those are
- * written *before* the child answers. This is read by resume alone.
+ * Some agents mint this on launch. For agents that accept a supplied id,
+ * a switch back needs a fresh one to avoid reopening an earlier thread.
  */
 threadId: string | null, 
 /**

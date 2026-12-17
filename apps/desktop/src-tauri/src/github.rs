@@ -238,11 +238,11 @@ const QUERY_MARKS: &str = r#"
 query($owner:String!,$repo:String!){
  repository(owner:$owner,name:$repo){
   open: pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-   number headRefName isDraft mergeable mergeStateStatus headRefOid updatedAt
+   number headRefName title additions deletions author{login avatarUrl} isDraft mergeable mergeStateStatus headRefOid updatedAt
    commits(last:1){nodes{commit{statusCheckRollup{state}}}}
   }}
   merged: pullRequests(states:MERGED,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-   number headRefName isDraft
+   number headRefName title additions deletions author{login avatarUrl} isDraft
   }}
  }}
 "#;
@@ -806,7 +806,9 @@ pub(crate) async fn gh(cwd: &str, args: &[&str]) -> Result<String, String> {
         return Err(format!("{cwd} no longer exists."));
     }
 
-    let out = binpath::command(bin)
+    let mut command = binpath::command(bin);
+    crate::provider_connections::configure(&mut command, None).await;
+    let out = command
         .kill_on_drop(true)
         .args(args)
         .current_dir(cwd)
@@ -966,14 +968,27 @@ pub enum PrMarkState {
 
 /// One pull request, cut down to what a sidebar row can draw.
 ///
-/// Deliberately not a `PullRequest`: the row says "this branch has a PR, and
-/// what became of it" and nothing else, so carrying checks, comments and review
-/// threads for every session in the list would be payload nobody reads.
+/// Sidebar rows, hover cards and search share one read per repository.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "events.ts")]
 #[serde(rename_all = "camelCase")]
 pub struct PrMark {
     pub number: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub avatar_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub additions: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub deletions: Option<u32>,
     /// The branch it was opened from — what the caller matches a session by.
     pub head_ref_name: String,
     pub is_draft: bool,
@@ -1045,6 +1060,10 @@ impl PrChecksState {
 #[serde(rename_all = "camelCase")]
 struct RawPrMark {
     number: u64,
+    title: Option<String>,
+    additions: Option<u32>,
+    deletions: Option<u32>,
+    author: Option<RawAuthor>,
     #[serde(default)]
     head_ref_name: String,
     /// Always false on a merged one — GitHub clears the flag on merge — so this
@@ -1146,6 +1165,11 @@ fn read_pr_marks(out: &str) -> Result<Vec<PrMark>, String> {
         .chain(merged.into_iter().map(|pr| (PrMarkState::Merged, pr)))
         .map(|(state, mut pr)| PrMark {
             number: pr.number,
+            title: pr.title,
+            additions: pr.additions,
+            deletions: pr.deletions,
+            avatar_url: pr.author.as_mut().and_then(|a| a.avatar_url.take()),
+            author: pr.author.map(|a| a.login),
             checks_state: read_checks(pr.commits.take()),
             head_ref_name: pr.head_ref_name,
             is_draft: pr.is_draft,
@@ -1281,6 +1305,118 @@ pub async fn reopen_pr(cwd: String, number: u64) -> Result<(), String> {
 #[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn mark_pr_ready(cwd: String, number: u64) -> Result<(), String> {
     gh(&cwd, &["pr", "ready", &number.to_string()]).await.map(|_| ())
+}
+
+/// Fetch picker data only for an expanded PR, outside the branch polling loop.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pr_options(cwd: String, number: u64) -> Result<serde_json::Value, String> {
+    let query = r#"
+query($owner:String!,$repo:String!){
+  repository(owner:$owner,name:$repo){
+    labels(first:100){nodes{name color}}
+    assignableUsers(first:100){nodes{login avatarUrl}}
+    pullRequest(number:NUMBER){
+      url body createdAt mergedAt closedAt headRefOid baseRefOid
+      author{avatarUrl}
+      viewerCanUpdate
+      files(first:100){totalCount nodes{path additions deletions}}
+      closingIssuesReferences(first:30){nodes{number title url}}
+      commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}}}}}
+      labels(first:100){nodes{name color}}
+      reviewRequests(first:100){nodes{requestedReviewer{... on User{login avatarUrl}}}}
+    }
+  }
+}"#.replace("NUMBER", &number.to_string());
+    let raw = graphql(&cwd, &query, None).await?;
+    let mut result: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    result.pointer_mut("/data/repository").map(serde_json::Value::take)
+        .filter(|repo| repo["pullRequest"]["url"].is_string())
+        .ok_or_else(|| "Reviewer and label information unavailable.".to_string())
+}
+
+/// Keep the patch out of session events and the periodic PR refresh.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pr_diff(cwd: String, number: u64) -> Result<String, String> {
+    let patch = gh(&cwd, &["pr", "diff", &number.to_string(), "--color=never"]).await?;
+    bounded_patch(patch)
+}
+
+/// Read one commit by immutable object ID so a branch update cannot change the selection.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn pr_commit_diff(cwd: String, oid: String) -> Result<String, String> {
+    if oid.len() != 40 || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid commit ID.".into());
+    }
+    let path = format!("repos/{{owner}}/{{repo}}/commits/{oid}");
+    let patch = gh(&cwd, &["api", &path, "-H", "Accept: application/vnd.github.diff"]).await?;
+    bounded_patch(patch)
+}
+
+fn bounded_patch(patch: String) -> Result<String, String> {
+    if patch.len() > 2 * 1024 * 1024 {
+        return Err("This diff is too large to display here.".into());
+    }
+    Ok(patch)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum PrEdit {
+    Close,
+    Draft,
+    Comment,
+    AddLabel,
+    RemoveLabel,
+    AddReviewer,
+    RemoveReviewer,
+}
+
+#[derive(Deserialize)]
+pub struct PrChange {
+    change: PrEdit,
+    #[serde(default)]
+    value: String,
+}
+
+fn edit_args(number: u64, change: PrEdit, value: &str) -> Result<Vec<String>, String> {
+    let flag = match change {
+        PrEdit::Close => return Ok(vec!["pr".into(), "close".into(), number.to_string()]),
+        PrEdit::Draft => return Ok(vec!["pr".into(), "ready".into(), number.to_string(), "--undo".into()]),
+        _ if value.trim().is_empty() || value.contains('\0') => return Err("Enter a value.".into()),
+        PrEdit::Comment => return Ok(vec!["pr".into(), "comment".into(), number.to_string(), format!("--body={value}")]),
+        PrEdit::AddLabel => "add-label",
+        PrEdit::RemoveLabel => "remove-label",
+        PrEdit::AddReviewer => "add-reviewer",
+        PrEdit::RemoveReviewer => "remove-reviewer",
+    };
+    // gh splits comma-delimited arguments into multiple edits.
+    if value.contains([',', '\n', '\r']) {
+        return Err("Edit this value on GitHub.".into());
+    }
+    Ok(vec!["pr".into(), "edit".into(), number.to_string(), format!("--{flag}={value}")])
+}
+
+/// Apply one explicit picker or composer action to the PR shown in the panel.
+#[cfg_attr(feature = "desktop", tauri::command)]
+pub async fn edit_pr(cwd: String, number: u64, url: String, edit: PrChange) -> Result<(), String> {
+    let args = edit_args(number, edit.change, &edit.value)?;
+    let current = gh(&cwd, &["pr", "view", &number.to_string(), "--json", "url", "-q", ".url"]).await?;
+    if current.trim() != url {
+        return Err("The repository changed. Refresh this pull request.".into());
+    }
+    gh(&cwd, &args.iter().map(String::as_str).collect::<Vec<_>>()).await.map(|_| ())
+}
+
+#[test]
+fn one_pr_edit_cannot_select_another_option() {
+    assert_eq!(edit_args(13, PrEdit::Close, "--delete-branch").unwrap(), ["pr", "close", "13"]);
+    assert_eq!(edit_args(13, PrEdit::Draft, "").unwrap(), ["pr", "ready", "13", "--undo"]);
+    assert_eq!(edit_args(13, PrEdit::Comment, "--editor\nhello, world").unwrap(),
+        ["pr", "comment", "13", "--body=--editor\nhello, world"]);
+    assert_eq!(edit_args(13, PrEdit::RemoveLabel, "help wanted").unwrap(),
+        ["pr", "edit", "13", "--remove-label=help wanted"]);
+    assert!(edit_args(13, PrEdit::AddReviewer, "alice,bob").is_err());
+    assert!(edit_args(13, PrEdit::AddLabel, " ").is_err());
 }
 
 /// One pull request as a watch reads it: the tip's checks with which are
@@ -1953,12 +2089,20 @@ mod tests {
     fn pr_marks_carry_their_branch_and_draft_flag() {
         let out = r#"{"data":{"repository":{
             "open":{"nodes":[
-              {"number":9,"headRefName":"worktree-calm-navy-beacon","isDraft":true},
+              {"number":9,"headRefName":"worktree-calm-navy-beacon","isDraft":true,
+               "title":"Improve navigation","additions":14,"deletions":0,
+               "author":{"login":"sam","avatarUrl":"https://example.org/avatar"}},
               {"number":8,"headRefName":"fix/thing","isDraft":false}]},
             "merged":{"nodes":[]}}}}"#;
         let prs = read_pr_marks(out).expect("pr marks parse");
         assert_eq!(prs.len(), 2);
         assert_eq!(prs[0].head_ref_name, "worktree-calm-navy-beacon");
+        assert_eq!(prs[0].title.as_deref(), Some("Improve navigation"));
+        assert_eq!(prs[0].additions, Some(14));
+        assert_eq!(prs[0].deletions, Some(0));
+        assert_eq!(prs[0].author.as_deref(), Some("sam"));
+        assert_eq!(prs[0].avatar_url.as_deref(), Some("https://example.org/avatar"));
+        assert!(prs[1].author.is_none());
         assert!(prs[0].is_draft);
         assert!(!prs[1].is_draft);
     }

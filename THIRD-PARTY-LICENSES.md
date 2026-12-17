@@ -7,6 +7,16 @@ live in `apps/desktop/src/App.css`.
 
 ---
 
+## Dray
+
+<https://github.com/monorepo-labs/dray>
+
+Copyright 2026 Yogesh Dhakal
+
+Carbon incorporates and modifies Dray under the [Apache License 2.0](LICENSE).
+
+---
+
 ## Catppuccin
 
 <https://github.com/catppuccin/catppuccin>

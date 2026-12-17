@@ -104,7 +104,7 @@ pub async fn init(
     permission_mode: ApprovalPolicy,
     cwd: &str,
     session_cwd: &str,
-    is_new_session: bool,
+    _is_new_session: bool,
     app: &Sink,
     mcp_extension: Option<&std::path::Path>,
 ) -> Result<Session> {
@@ -169,6 +169,7 @@ pub async fn init(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::provider_connections::configure(&mut command, Some(crate::harness::Harness::Pi)).await;
     let (mut child, _process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .context("couldn't start pi")?;
 
@@ -178,11 +179,7 @@ pub async fn init(
 
     let client = PiClient::new(stdin);
 
-    let seq_start: u64 = if is_new_session {
-        0
-    } else {
-        next_seq_by_session_id(session_id).await?
-    };
+    let seq_start = next_seq_by_session_id(session_id).await?;
     let seq = Arc::new(AtomicU64::new(seq_start));
 
     let status: Arc<Mutex<StatusTracker>> = Arc::new(Mutex::new(StatusTracker::default()));
@@ -512,6 +509,7 @@ pub(super) async fn spawn_probe(cwd: Option<&str>, what: &str) -> Result<(Child,
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
+    crate::provider_connections::configure(&mut command, Some(crate::harness::Harness::Pi)).await;
     let (mut child, process_tree) = crate::local_servers::ProcessTree::spawn_agent(&mut command)
         .with_context(|| format!("couldn't start pi to ask for its {what}"))?;
 

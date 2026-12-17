@@ -23,6 +23,7 @@ pub(crate) mod inbox;
 pub(crate) mod tasks;
 #[path = "orchestration/transcript.rs"]
 mod transcript;
+pub(crate) use transcript::conversation;
 #[path = "orchestration/questions.rs"]
 pub(crate) mod questions;
 #[cfg(any(feature = "serve", feature = "desktop"))]
@@ -642,7 +643,7 @@ async fn localize(request: &mut Request, origin: Option<&str>) -> Result<()> {
     let Some(path) = slot.clone() else {
         return Ok(());
     };
-    let projects = crate::projects::list_projects()
+    let projects = crate::projects::read_projects()
         .await
         .map_err(anyhow::Error::from)?;
     if let Some(origin) = origin {
@@ -1161,28 +1162,6 @@ pub async fn answer_host(cmd: &str, args: serde_json::Value) -> Result<serde_jso
             };
             crate::wake::mirror(id, args["waking"] == true, failure, stamp);
             Ok(serde_json::Value::Null)
-        }
-        "show_session" => {
-            let id = args["sessionId"]
-                .as_str()
-                .ok_or("show_session wants a sessionId")?;
-            let app = crate::transcription::app().ok_or("Carbon is not ready yet.")?;
-            crate::notifications::activate(app, id);
-            Ok(serde_json::Value::Null)
-        }
-        // Only while the window has focus: the island opens on Carbon's pick when
-        // tapped over Carbon, and asking here rather than by bundle id there also
-        // covers `tauri dev`, whose bare binary has none.
-        "selected_session" => {
-            use tauri::Manager;
-            let app = crate::transcription::app().ok_or("Carbon is not ready yet.")?;
-            let focused = app
-                .get_webview_window("main")
-                .and_then(|w| w.is_focused().ok())
-                .unwrap_or(false);
-            Ok(serde_json::json!(focused
-                .then(crate::apps::app_selection)
-                .flatten()))
         }
         "close_session" => {
             #[cfg(all(feature = "cef", any(target_os = "macos", target_os = "linux", windows)))]
@@ -1705,14 +1684,10 @@ async fn create_session(
             fast,
             &project_path,
             None,
-            // Always. Sessions created this way are meant to run at the same
-            // time, and several agents writing to one checkout overwrite each
-            // other — the changes panel cannot even tell them apart.
-            true,
-            // A keyed create reserves its tree name too, so a crash before the
-            // index write still leaves an identifiable checkout to inspect.
-            receipt.and_then(|r| r.worktree_name.as_deref()),
-            base_ref.as_deref(),
+            crate::session::Checkout::New {
+                name: receipt.and_then(|r| r.worktree_name.as_deref()),
+                base: base_ref.as_deref(),
+            },
             true,
             create.parent_session_id.as_deref(),
             create.hidden,
@@ -1974,6 +1949,7 @@ async fn create_draft(
         permission_mode: resolve_mode(None, parent.as_ref(), ceiling.map(|c| c.mode), harness)?,
         fast: resolve_fast(create.fast, parent.as_ref(), harness),
         use_worktree: true,
+        existing_worktree: None,
         base: create.base,
         created: crate::events::now_rfc3339(),
     };
@@ -2092,10 +2068,12 @@ async fn start_session(draft: &StoredDraft, parent: Option<&str>, app: &Sink) ->
             draft.permission_mode,
             draft.fast,
             &draft.project_path,
-            None,
-            draft.use_worktree,
-            None,
-            base_ref.as_deref(),
+            draft.existing_worktree.as_ref().and_then(|tree| tree.branch.as_deref()),
+            match &draft.existing_worktree {
+                Some(tree) => crate::session::Checkout::Existing(&tree.path),
+                None if draft.use_worktree => crate::session::Checkout::New { name: None, base: base_ref.as_deref() },
+                None => crate::session::Checkout::Current,
+            },
             true,
             parent,
             false,
@@ -2418,9 +2396,7 @@ async fn deliver_message(
             target.fast,
             &target.cwd,
             None,
-            false,
-            None,
-            None,
+            crate::session::Checkout::Current,
             false,
             None,
             false,
@@ -2561,7 +2537,7 @@ fn project_from(requested: Option<&str>, parent: Option<&SessionIndexItem>) -> O
 
     Some(
         std::fs::canonicalize(raw)
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| crate::paths::plain_path(&p.to_string_lossy()))
             .unwrap_or_else(|_| raw.to_string()),
     )
 }
